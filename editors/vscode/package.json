@@ -2,7 +2,7 @@
   "name": "qbuddy",
   "displayName": "QBuddy",
   "description": "A quantum companion: QBuddy's findings, cards and jobs beside your Qiskit code, as you write it.",
-  "version": "0.2.6",
+  "version": "0.1.0",
   "publisher": "qbuddy",
   "license": "Apache-2.0",
   "preview": true,
