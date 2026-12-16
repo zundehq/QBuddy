@@ -49,27 +49,34 @@ that writes them, and the limit caps it.
 
 ## Installing it
 
-The extension is a Python package that holds both of its parts: the server's, which runs the watches, and the page's,
-built. Build it, then install it into the Python environment JupyterLab runs from:
+**QBuddy itself first.** The extension starts `qbuddy watch` on the Jupyter server: QBuddy runs on your machine, with
+its own sandbox. [Getting started](../../docs/getting-started.md) installs it and puts `qbuddy` on your `PATH`.
 
-    cd ~/qbuddy/editors/jupyterlab
-    npm ci
-    PATH=/path/to/jupyterlab/env/bin:$PATH npm run build   # `jupyter labextension build`, from JupyterLab itself
-    python3 -I package.py                                    # writes qbuddy_jupyterlab-0.1.0-py3-none-any.whl
-    /path/to/jupyterlab/env/bin/pip install qbuddy_jupyterlab-0.1.0-py3-none-any.whl
+**Then the extension,** from PyPI, into the Python environment JupyterLab runs from:
 
+    /path/to/jupyterlab/env/bin/pip install qbuddy-jupyterlab
+
+It is one package with both of the extension's parts: the server's, which runs the watches, and the page's, built.
 `jupyter labextension list` then lists `qbuddy-jupyterlab`, and `jupyter server extension list` lists
 `qbuddy_jupyterlab`. Restart JupyterLab.
 
-If you have no JupyterLab yet, an environment of its own will do:
+If you have no JupyterLab yet, an environment of its own will do; JupyterLab comes with the extension:
 
     python3 -m venv ~/.cache/qbuddy/jupyterlab-venv
-    ~/.cache/qbuddy/jupyterlab-venv/bin/pip install 'jupyterlab>=4.5,<5'
+    ~/.cache/qbuddy/jupyterlab-venv/bin/pip install qbuddy-jupyterlab
     ~/.cache/qbuddy/jupyterlab-venv/bin/jupyter lab ~/qbuddy/circuits
 
 The server's part starts `qbuddy` from, in order: `c.QBuddy.command` in a Jupyter server config file, the
 `QBUDDY_COMMAND` environment variable, or your `PATH` (`ln -s ~/qbuddy/bin/qbuddy ~/.local/bin/qbuddy`). It answers
 only through the Jupyter server's own login, and starts a watch only for a folder inside what the server serves.
+
+**From QBuddy's code,** build the package, then install it the same way:
+
+    cd ~/qbuddy/editors/jupyterlab
+    npm ci
+    PATH=/path/to/jupyterlab/env/bin:$PATH npm run build   # `jupyter labextension build`, from JupyterLab itself
+    python3 -I package.py                                    # writes qbuddy_jupyterlab-VERSION-py3-none-any.whl
+    /path/to/jupyterlab/env/bin/pip install qbuddy_jupyterlab-VERSION-py3-none-any.whl
 
 **A watch stops** when you choose **QBuddy: Stop**, when no page has asked about it for ten minutes (opening a file of
 the project starts it again), and when the Jupyter server stops. If the server dies without a word, the watch sees its
@@ -87,3 +94,4 @@ QBuddy), and after `qbuddy telemetry off`. About once an hour, a watch sends it 
 
     python3 -I tests/test_watches.py        # the server's part, against a stand-in qbuddy
     npm test                                 # where a mark goes, with CodeMirror's own lint, headless
+    python3 -I tests/test_package.py        # the wheel: what it holds, its metadata for PyPI, its record

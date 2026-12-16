@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256" viewBox="0 0 256 256" role="img" aria-label="QBuddy">
+  <title>QBuddy</title>
+  <path d="M128 16 C158 32 190 40 220 42 L220 112 C220 172 182 214 128 242 C74 214 36 172 36 112 L36 42 C66 40 98 32 128 16 Z" fill="#6E40C9"/>
+  <ellipse cx="124" cy="116" rx="50" ry="17" fill="none" stroke="#FFFFFF" stroke-width="7" stroke-opacity="0.55"/>
+  <circle cx="124" cy="116" r="50" fill="none" stroke="#FFFFFF" stroke-width="15"/>
+  <polyline points="124,116 173.5,165.5" fill="none" stroke="#FFFFFF" stroke-width="15" stroke-linecap="round" stroke-linejoin="round"/>
+  <circle cx="124" cy="116" r="10" fill="#FFFFFF"/>
+</svg>

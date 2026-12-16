@@ -1,8 +1,10 @@
+<p align="center"><img src="assets/logo.svg" alt="QBuddy's logo: a shield holding a qubit, whose arrow is the tail of a Q" width="128"></p>
+
 # QBuddy
 
 A quantum companion. It watches a developer's Qiskit code and notebooks, shows readings of the exact program on every save, and proposes changes, each with what it saw, the change, its predicted effect, the evidence, the cost and the risk. **It never writes the experiment.** A change lands only on the developer's yes, and so does every hardware job.
 
-Not yet released: the formats and the commands may still change.
+A public preview: the formats and the commands may still change.
 
 QBuddy runs on the zunde agent platform ([github.com/zundehq/zunde](https://github.com/zundehq/zunde)), at commit `b362047`, from a checkout beside this repository (`../zunde`, or wherever `QBUDDY_ZUNDE` names), used as it is and never changed. The developer's code runs in QBuddy's own sandbox, which has no way out; the companion runs in zunde's sealed sessions, one for each card; and every edit and every hardware job goes through zunde's gateway, which checks it, records it and makes sure it happens at most once.
 
@@ -188,6 +190,7 @@ Type `run bell.py` into the watch to be offered a job for the program `bell.py` 
 | [`editors/vscode/`](editors/vscode/README.md), [`editors/jupyterlab/`](editors/jupyterlab/README.md) | QBuddy in VS Code and in JupyterLab, each with its own tests |
 | [`server/telemetry/`](server/telemetry/README.md) | QBuddy's telemetry server: a Cloudflare Worker and its D1 database, how to deploy them, and their tests |
 | [`circuits/`](circuits/README.md) | Three fixed circuits whose ideal outcomes are known, as a project |
+| `assets/` | QBuddy's logo, `logo.svg`; the VS Code extension's icon is the same, at 256 pixels |
 
 ## Licence
 

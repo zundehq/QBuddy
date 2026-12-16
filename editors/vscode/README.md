@@ -64,24 +64,31 @@ that sets the limit, and the message when the day's limit is reached. Checking a
 QBuddy's sandbox, at no cost. A job on IBM's hardware, with **QBuddy: Hardware** on, uses QPU time from your own IBM
 plan, and only after your yes.
 
-## Trying it
+## Installing it
 
-    code --extensionDevelopmentPath="$HOME/qbuddy/editors/vscode" PROJECT
+**QBuddy itself first.** The extension starts `qbuddy watch` and shows what it says: QBuddy runs on your machine,
+with its own sandbox. [Getting started](../../docs/getting-started.md) installs it and puts `qbuddy` on your `PATH`.
 
-or install it:
+**Then the extension:** search for **QBuddy** in VS Code's Extensions view and install it, or
 
-    python3 -I ~/qbuddy/editors/vscode/package.py      # writes qbuddy-0.2.6.vsix, with no npm and no network
-    code --install-extension ~/qbuddy/editors/vscode/qbuddy-0.2.6.vsix
-    ln -s ~/qbuddy/bin/qbuddy ~/.local/bin/qbuddy       # once: the extension starts `qbuddy` from your PATH
+    code --install-extension qbuddy.qbuddy
 
 It then starts in any folder with a `qbuddy.toml` that you trust. QBuddy runs the folder's programs, in its
 sandbox, to find the circuits they make, so in VS Code's Restricted Mode it is off, and its settings are hidden with
-it: trust the folder from **Restricted Mode** in the status bar. After a change to the extension, build and install again, then
-run **Developer: Reload Window**. Instead of the link, **QBuddy: Command** (`qbuddy.command`) can be set to
-`~/qbuddy/bin/qbuddy`.
+it: trust the folder from **Restricted Mode** in the status bar. If `qbuddy` is not on your `PATH`, set **QBuddy:
+Command** (`qbuddy.command`) to its full path, such as `~/qbuddy/bin/qbuddy`.
 
 **QBuddy: Hardware** (`qbuddy.hardware`) watches with `--hardware`: jobs can then be offered to IBM, each with your
 yes first (see above).
+
+**From QBuddy's code,** to try a change to the extension:
+
+    code --extensionDevelopmentPath="$HOME/qbuddy/editors/vscode" PROJECT
+
+or pack it and install the package, then run **Developer: Reload Window**:
+
+    python3 -I ~/qbuddy/editors/vscode/package.py      # writes qbuddy-VERSION.vsix, with no npm and no network
+    code --install-extension ~/qbuddy/editors/vscode/qbuddy-VERSION.vsix
 
 ## Telemetry
 
@@ -94,3 +101,4 @@ sends them to QBuddy's telemetry server, a Cloudflare Worker that checks each ag
 ## Tests
 
     cd editors/vscode && npm test     # node --test, no dependencies
+    python3 -I test/test_package.py   # the package: what it holds, its manifest, its README's links

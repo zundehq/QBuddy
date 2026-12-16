@@ -38,8 +38,8 @@ one in the release's file of checksums, install it, and start its gateway:
     git -C ~/zunde checkout b362047
     mkdir -p ~/.local/bin && ln -s ~/qbuddy/bin/qbuddy ~/.local/bin/qbuddy
 
-Both repositories are private for now: their owner gives access. zunde can be elsewhere if `QBUDDY_ZUNDE` names it.
-QBuddy never changes it, and refuses a checkout that is not that commit, or that has changes.
+zunde can be elsewhere if `QBUDDY_ZUNDE` names it. QBuddy never changes it, and refuses a checkout that
+is not that commit, or that has changes.
 
 **3. QBuddy's sandbox image.** It is built from a Python image pinned by its digest, and packages pinned by their
 hashes. This takes a few minutes, once, and again only when QBuddy's image changes:
@@ -85,13 +85,14 @@ again under the new goal.
 
 ## In an editor
 
-**VS Code:** install the QBuddy extension, then open a folder with a `qbuddy.toml` and trust it. Findings are
+**VS Code:** install the QBuddy extension from VS Code's Extensions view (search for QBuddy), or with
+`code --install-extension qbuddy.qbuddy`, then open a folder with a `qbuddy.toml` and trust it. Findings are
 underlined in your code. Hover over one to see its card, with **Apply**, **Show more** and **Dismiss**. The status bar
 shows the day's spend on cards. The [extension's README](../editors/vscode/README.md) has the rest.
 
-**JupyterLab:** install the `qbuddy-jupyterlab` package into the Python environment JupyterLab runs from, and restart
-JupyterLab. Open a notebook or a file in a folder with a `qbuddy.toml`. Its marks and cards appear beside your code,
-and in QBuddy's panel. The [extension's README](../editors/jupyterlab/README.md) has the rest.
+**JupyterLab:** install the `qbuddy-jupyterlab` package from PyPI into the Python environment JupyterLab runs from
+(`pip install qbuddy-jupyterlab`), and restart JupyterLab. Open a notebook or a file in a folder with a
+`qbuddy.toml`. Its marks and cards appear beside your code, and in QBuddy's panel. The [extension's README](../editors/jupyterlab/README.md) has the rest.
 
 Both editors start `qbuddy` from your `PATH`, which is why step 2 links it into `~/.local/bin`.
 
