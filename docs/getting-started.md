@@ -54,13 +54,15 @@ hashes. This takes a few minutes, once, and again only when QBuddy's image chang
 
 ## Your first reading
 
-QBuddy comes with three small programs to try it on, in `~/qbuddy/circuits`. In a terminal:
+QBuddy comes with a tour to try it on, in `~/qbuddy/tour`: six short lessons for `ibm_fez`, five of them with a slip
+a beginner makes ([its README](../tour/README.md) lists what QBuddy finds in each). In a terminal:
 
-    qbuddy watch ~/qbuddy/circuits
+    qbuddy watch ~/qbuddy/tour
 
 It makes a sandbox for the folder and builds each program that `qbuddy.toml` names. Then it prints one JSON line for
-each thing it does ([docs/events.md](events.md) says what each means). Within a few seconds you will see a `reading`
-line for each analyser and each program. Change a file and save it: its new readings follow in about a second. Press
+each thing it does ([docs/events.md](events.md) says what each means). Within about 15 seconds you will see a
+`reading` line for each analyser and each program, and those that find a slip carry it in `findings`. Or open the
+folder in an editor (below) and see the same beside the code. Change a file and save it: its new readings follow in about a second. Press
 Ctrl-C to stop; the sandbox is taken down.
 
 For your own project, add a `qbuddy.toml` to its folder:
@@ -83,16 +85,25 @@ reads the accuracy too: whether checks would bring a sampler's error, or how far
 under it. Change either, and each program is read
 again under the new goal.
 
+You need not write the file by hand: `qbuddy goal FOLDER` prints the goal as the file has it, and each editor has a
+form for it (below). VS Code also offers to make the file for a folder with Qiskit programs and none, in four
+questions. The form writes only the lines you change, so your comments stay. With jobs on IBM's hardware on (below),
+the form also lists the devices your instance offers, with the jobs waiting at each, and ranks them for your
+programs: which device they would run on with the fewest errors, under the figures IBM reports now. In a terminal,
+type `rank` into a watch for the same.
+
 ## In an editor
 
 **VS Code:** install the QBuddy extension from VS Code's Extensions view (search for QBuddy), or with
-`code --install-extension qbuddy.qbuddy`, then open a folder with a `qbuddy.toml` and trust it. Findings are
-underlined in your code. Hover over one to see its card, with **Apply**, **Show more** and **Dismiss**. The status bar
-shows the day's spend on cards. The [extension's README](../editors/vscode/README.md) has the rest.
+`code --install-extension qbuddy.qbuddy`, then open a folder with a `qbuddy.toml` and trust it, or a folder of
+Qiskit programs, which QBuddy offers to set up. Findings are underlined in your code. Hover over one to see its card,
+with **Apply**, **Show more** and **Dismiss**. The status bar shows the goal, which a click changes, and the day's
+spend on cards. The [extension's README](../editors/vscode/README.md) has the rest.
 
 **JupyterLab:** install the `qbuddy-jupyterlab` package from PyPI into the Python environment JupyterLab runs from
 (`pip install qbuddy-jupyterlab`), and restart JupyterLab. Open a notebook or a file in a folder with a
-`qbuddy.toml`. Its marks and cards appear beside your code, and in QBuddy's panel. The [extension's README](../editors/jupyterlab/README.md) has the rest.
+`qbuddy.toml`. Its marks and cards appear beside your code, and in QBuddy's panel, which has the goal, with
+**Edit goal**. The [extension's README](../editors/jupyterlab/README.md) has the rest.
 
 Both editors start `qbuddy` from your `PATH`, which is why step 2 links it into `~/.local/bin`.
 

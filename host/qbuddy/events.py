@@ -50,12 +50,19 @@ KINDS = {
     "proposal": "a card's edit: checked in the sandbox, proposed, answered, written, undone or refused",
     "landed": "what a written edit's next build made",
     "hardware": "hardware is on: the adapter and the gateway, the instance and the 28 days",
-    "devices": "the devices the IBM instance offers, as a session through zunde listed them",
+    "devices": ("the devices the IBM instance offers, as a session through zunde listed them: each one's qubits, "
+                "whether it is online and the jobs waiting at it, and `least_busy`, the online one with the fewest; "
+                "listed when hardware comes on, and again on `devices`, said `again` if listed in the last 30 s"),
+    "ranking": ("the online devices ranked for the goal's programs, on `rank`: `asked`, with the devices and those wh"
+                "ose figures of now are fetched; `ranked`, with each device's mean over the programs of the logarithm"
+                " of the chance a program runs with no error at all, each program compiled the same way for each devi"
+                "ce under the figures IBM reports for it now, `best`, those `close` to it, and each program's figures"
+                " on each device and as its code compiles it; or `failed`, and why"),
     "figures": "the figures IBM reports for a device, now or as they were when a job was sent, as a session through zunde fetched them",
     "predicted": "a program predicted under figures IBM reported: the goal's, or a job's under the figures of when it was sent",
     "job": "a job: offered (naming the figures its prediction was made under), answered, submitted, settled, looked up, measured beside its prediction, or predicted again under the figures of when it was sent",
     "answer": "the developer's yes, no, dismiss or undo, and whether it was taken",
-    "command": ("a line the developer typed that is not an answer: run, look or settle; a run asked for while its "
+    "command": ("a line the developer typed that is not an answer: run, look, settle, devices or rank; a run asked for while its "
                 "offer waits for the figures IBM reports now, or for the program's prediction under them, is held, "
                 "and offered as soon as it can be"),
     "failed": "the watch could not go on, and why",

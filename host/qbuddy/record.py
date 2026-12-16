@@ -156,13 +156,13 @@ class Record:
         digest = hashlib.sha256(data).hexdigest()
         if digest != claimed:
             raise RecordError(f"the builder named the program {claimed}, and its bytes are {digest}")
-        path = os.path.join(self.programs, digest)
+        path = state.stored(self.programs, digest)
         if not os.path.exists(path):
             state.write_private(path, data)
         return digest
 
     def program_bytes(self, digest):
-        with open(os.path.join(self.programs, digest), "rb") as file:
+        with open(state.stored(self.programs, digest), "rb") as file:
             data = file.read()
         if hashlib.sha256(data).hexdigest() != digest:
             raise RecordError(f"the program store's copy of {digest} is not those bytes")
@@ -173,17 +173,22 @@ class Record:
         digest = hashlib.sha256(data).hexdigest()
         if digest != claimed:
             raise RecordError(f"the builder named the PUBs {claimed}, and their bytes are {digest}")
-        path = os.path.join(self.given, digest)
+        path = state.stored(self.given, digest)
         if not os.path.exists(path):
             state.write_private(path, data)
         return digest
 
+    def pubs_of(self, program):
+        """The digest of the PUBs the program of digest PROGRAM was made from, if they are kept; else None."""
+        row = self.db.execute("SELECT pubs FROM programs WHERE digest = ?", (program,)).fetchone()
+        return row[0] if row else None
+
     def pubs_bytes(self, digest):
         """The PUBs kept under DIGEST, or None if none are."""
         try:
-            with open(os.path.join(self.given, digest), "rb") as file:
+            with open(state.stored(self.given, digest), "rb") as file:
                 data = file.read()
-        except (FileNotFoundError, TypeError):
+        except FileNotFoundError:
             return None
         if hashlib.sha256(data).hexdigest() != digest:
             raise RecordError(f"the store's copy of the PUBs {digest} is not those bytes")
@@ -192,13 +197,13 @@ class Record:
     def keep_edit(self, data):
         """Keeps an edited file's bytes under their digest."""
         digest = hashlib.sha256(data).hexdigest()
-        path = os.path.join(self.edits, digest)
+        path = state.stored(self.edits, digest)
         if not os.path.exists(path):
             state.write_private(path, data)
         return digest
 
     def edit_bytes(self, digest):
-        with open(os.path.join(self.edits, digest), "rb") as file:
+        with open(state.stored(self.edits, digest), "rb") as file:
             data = file.read()
         if hashlib.sha256(data).hexdigest() != digest:
             raise RecordError(f"the edits store's copy of {digest} is not those bytes")
@@ -314,9 +319,12 @@ class Record:
     # ------------------------------------------------------------ cards
 
     @_one_at_a_time
-    def card_for(self, finding):
-        row = self.db.execute("SELECT id, standing FROM cards WHERE finding = ? ORDER BY asked_at DESC LIMIT 1",
-                              (finding,)).fetchone()
+    def card_for(self, finding, project):
+        """The latest card about FINDING asked in PROJECT, or None. A finding is about a program, and two projects
+        can make the same one; but a card quotes its own project's code and edits its own project's file, so a
+        project is never shown another's card."""
+        row = self.db.execute("SELECT id, standing FROM cards WHERE finding = ? AND project = ?"
+                              " ORDER BY asked_at DESC LIMIT 1", (finding, project)).fetchone()
         return None if row is None else {"id": row[0], "standing": row[1]}
 
     @_one_at_a_time

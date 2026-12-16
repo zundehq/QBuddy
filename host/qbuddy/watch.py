@@ -451,6 +451,10 @@ def watch(root, interval=0.2, cpu="2", memory="4Gi", cards=0, model=None,
                         built.read_results(*reading)
                 while not jobs.events.empty():
                     emit(jobs.events.get())
+                # After what the jobs service said, so that a ranking is said to be asked for before it is said.
+                ready = jobs.rank_ready()
+                if ready is not None:
+                    built.rank(*ready)
             while answers is not None and not answers.empty():
                 _answer(record, companion, jobs, answers.get())
             if stopping.is_set() or time.monotonic() < next_look:
@@ -619,9 +623,15 @@ def _answer(record, companion, jobs, words):
     if word == "look" and jobs is not None and len(rest) == 1:
         taken, why = jobs.look_now(rest[0])
         return emit({"event": "command", "command": "look", "job": rest[0], "taken": taken, "why": why})
+    if word == "devices" and jobs is not None and not rest:
+        taken, why = jobs.devices_now()
+        return emit({"event": "command", "command": "devices", "taken": taken, "why": why})
+    if word == "rank" and jobs is not None and not rest:
+        taken, why = jobs.rank_now()
+        return emit({"event": "command", "command": "rank", "taken": taken, "why": why})
     if word == "settle" and jobs is not None and len(rest) == 1:
         taken, why = jobs.settle_now(rest[0])
         return emit({"event": "command", "command": "settle", "job": rest[0], "taken": taken, "why": why})
     said = ("yes NAME, no NAME" + (", dismiss CARD, undo CARD" if companion is not None else "")
-            + (", run ENTRY [SECONDS], look JOB, settle JOB" if jobs is not None else ""))
+            + (", run ENTRY [SECONDS], look JOB, settle JOB, devices, rank" if jobs is not None else ""))
     return emit({"event": "command", "words": words, "taken": False, "why": f"a line is one of: {said}"})

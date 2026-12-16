@@ -5,6 +5,8 @@ login, as every address of Jupyter's does: a page of JupyterLab's reaches them, 
 - GET  events  ?project=&after=: the watch's events from AFTER, waiting up to WAIT_S for one
 - POST say     {project, said}: one of the developer's answers, to the watch
 - GET  history ?project=: every job of the project, and its accuracy
+- GET  goal    ?project=: what the goal form shows: qbuddy.toml as written, its problems, the program files
+- POST goal    {project, changes, digest}: the form's changes, written by `qbuddy goal --set`, or why not
 - POST limit   {dollars}: the daily limit on cards; every watch starts again with it
 - POST stop    {project}: stops one watch, or every one with no project
 """
@@ -93,6 +95,26 @@ class HistoryHandler(Base):
         self.reply(200, found)
 
 
+class GoalHandler(Base):
+    @tornado.web.authenticated
+    async def get(self):
+        try:
+            found = await self.off_the_loop(self.watches.goal, self.get_argument("project", ""))
+        except WatchError as error:
+            return self.reply(404, {"why": str(error)})
+        self.reply(200, found)
+
+    @tornado.web.authenticated
+    async def post(self):
+        said = self.body()
+        try:
+            written, answered = await self.off_the_loop(self.watches.set_goal, said.get("project"), said.get("changes"),
+                                                        said.get("digest"))
+        except WatchError as error:
+            return self.reply(400, {"why": str(error)})
+        self.reply(200 if written else 409, answered)
+
+
 class LimitHandler(Base):
     @tornado.web.authenticated
     async def post(self):
@@ -125,7 +147,7 @@ def setup(serverapp):
     watches = Watches(serverapp.root_dir, command=chosen if isinstance(chosen, str) and chosen else None)
     base = serverapp.web_app.settings["base_url"]
     routes = [("watch", WatchHandler), ("events", EventsHandler), ("say", SayHandler), ("history", HistoryHandler),
-              ("limit", LimitHandler), ("stop", StopHandler)]
+              ("goal", GoalHandler), ("limit", LimitHandler), ("stop", StopHandler)]
     serverapp.web_app.add_handlers(".*$", [(url_path_join(base, "qbuddy", name), handler, {"watches": watches})
                                            for name, handler in routes])
     tornado.ioloop.PeriodicCallback(watches.stop_idle, 60_000).start()

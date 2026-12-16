@@ -22,7 +22,7 @@ from xml.sax.saxutils import escape, quoteattr
 
 HERE = Path(__file__).resolve().parent
 REPOSITORY = HERE.parents[1]
-FILES = ["package.json", "extension.js", "lib/model.js", "lib/present.js"]
+FILES = ["package.json", "extension.js", "lib/model.js", "lib/present.js", "lib/goalform.js"]
 TYPES = {".json": "application/json", ".js": "application/javascript", ".md": "text/markdown", ".png": "image/png",
          ".txt": "text/plain", ".vsixmanifest": "text/xml"}
 WHEN = (2026, 12, 14, 0, 0, 0)   # every file's time, so that the same files make the same package

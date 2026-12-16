@@ -55,6 +55,12 @@ each item measured is filed beside what was predicted for it (accuracy.py).
 When the watch starts, it reads every completed job not yet read, of any
 project, as the builder is free.
 
+**The devices ranked for the goal's programs** (decision 0026). On `rank`,
+the devices are listed again if their listing is DEVICES_AGAIN_S old, and
+the figures of now of each online one, at most MOST_RANKED, are fetched if
+this watch has none of the last FIGURES_EVERY_S, each in a session of its
+own with one free call; then the builder ranks the programs on them.
+
 **Predicted from the figures IBM reports** (decision 0018). Once the goal
 is read, whenever its device changes, and every hour after (five minutes
 after a failure), a session with no model calls `device_figures` for the
@@ -92,6 +98,8 @@ FIGURES_EVERY_S = 3600
 FIGURES_AGAIN_S = 300    # after the figures of now could not be fetched
 FIGURES_AWAITED_S = 120  # how long an offer waits for a watch's first figures of a device, at most
 HELD_MOST_S = FIGURES_AWAITED_S + 60  # how long a job asked for is held while its offer waits, at most
+MOST_RANKED = 6         # the online devices ranked for the goal's programs, at most (the builder's own limit)
+RANK_HELD_S = 600        # a ranking not ready in this long is given up when another is asked for
 MOST_SENT_AT_START = 24  # jobs predicted again under the figures of when they were sent, when a watch starts
 # How long zunde's gateway is started to wait for the adapter: longer than the adapter waits for IBM.
 OUTSIDE_WAIT_MS = (ibm.SUBMIT_WAIT + 30) * 1000
@@ -108,6 +116,7 @@ LOOK_CONTRACT = REPOSITORY / "zunde" / "look_up_job.json"
 DEVICES_CONTRACT = REPOSITORY / "zunde" / "list_devices.json"
 FIGURES_CONTRACT = REPOSITORY / "zunde" / "device_figures.json"
 LEAST_CEILING = 10
+DEVICES_AGAIN_S = 30            # the goal form's devices are listed again at most this often
 JOB = re.compile(r"^[0-9a-f]{20}$")
 
 
@@ -170,6 +179,9 @@ class Jobs:
         self.lock = threading.Lock()
         self.due = {}                   # job -> (monotonic time of its next look, looks so far)
         self.devices = None             # what list_devices said, once it has: [{name, qubits, online, queue_length}]
+        self.devices_said = None        # the last `devices` event
+        self.listing = False            # whether a listing is under way
+        self.listed_at = None           # when the last listing was asked for, by time.monotonic()
         self.looking = set()
         self.unsettled = {}             # job -> (monotonic time it is next asked about, asks so far)
         self.settle_after = adapter.SETTLE_AFTER_S
@@ -179,6 +191,8 @@ class Jobs:
         self.figures_due = None         # monotonic time the figures of now are next fetched
         self.figures_for = None         # the device they were last asked for
         self.figures_awaited = {}       # device -> monotonic time until which an offer waits for its first figures
+        self.figures_of = {}            # device -> (digest, monotonic time, last_update_date) of its figures of now
+        self.ranking = None             # the ranking asked for: {asked_at, devices, fetching, failed}
         self.predicting_sent = set()    # jobs put to be predicted under the figures of when they were sent
         self.held = {}                  # name -> (ceiling, monotonic time it is held until): jobs asked for, waiting
 
@@ -231,6 +245,8 @@ class Jobs:
                 self.unsettled[job["job"]] = (time.monotonic() + 1, 0)
         for job in self.record.unmeasured_jobs():
             self._to_read(job)
+        with self.lock:
+            self.listing, self.listed_at = True, time.monotonic()
         self.operator.put(operator.LOOK, self._list_devices)
         self.figures_due = time.monotonic()
         self._want_sent(self.record.unpredicted_sent_jobs()[:MOST_SENT_AT_START])
@@ -244,9 +260,100 @@ class Jobs:
         devices = said.get("devices") if isinstance(said.get("devices"), list) else None
         if devices is not None:
             self.devices = devices
-        self.events.put({"event": "devices", "devices": devices,
-                         "why": None if devices is not None else (said.get("why") or ran["why"] or ran["reason"]),
-                         "session": ran["session"], "took_s": ran["took_s"]})
+        self.devices_said = {"event": "devices", "devices": devices, "least_busy": ibm.least_busy(devices),
+                             "why": None if devices is not None else (said.get("why") or ran["why"] or ran["reason"]),
+                             "session": ran["session"], "took_s": ran["took_s"]}
+        self.listing = False
+        self.events.put(self.devices_said)
+        self._rank_fetch()
+
+    def devices_now(self):
+        """The devices the instance offers, asked for again, as the goal form opens: listed once more if they were
+        listed DEVICES_AGAIN_S ago or longer, each listing a session of its own with one free call; else said again
+        as they were listed. Returns (True, None)."""
+        now = time.monotonic()
+        with self.lock:
+            again = not self.listing and (self.listed_at is None or now - self.listed_at >= DEVICES_AGAIN_S)
+            if again:
+                self.listing, self.listed_at = True, now
+        if again:
+            self.operator.put(operator.LOOK, self._list_devices)
+        elif self.devices_said is not None:
+            self.events.put(dict(self.devices_said, again=True))
+        return True, None
+
+    # ------------------------------------------------------------- ranking
+
+    def rank_now(self):
+        """The online devices ranked for the goal's programs, as the goal form opens or when asked: listed again if
+        their listing is DEVICES_AGAIN_S old, then the figures of now of each fetched if this watch has none of the
+        last FIGURES_EVERY_S. Returns (True, None), or (False, why) if a ranking is under way."""
+        now = time.monotonic()
+        with self.lock:
+            if self.ranking is not None and now - self.ranking["asked_at"] < RANK_HELD_S:
+                return False, "a ranking is under way"
+            self.ranking = {"asked_at": now, "devices": None, "fetching": set(), "failed": {}}
+            relist = not self.listing and (self.listed_at is None or now - self.listed_at >= DEVICES_AGAIN_S)
+            if relist:
+                self.listing, self.listed_at = True, now
+            listing = self.listing
+        if relist:
+            self.operator.put(operator.LOOK, self._list_devices)
+        elif not listing:
+            self._rank_fetch()
+        return True, None
+
+    def _rank_fetch(self):
+        """The devices listed, for the ranking asked for: the figures of now of each online one fetched, if this
+        watch has none of the last FIGURES_EVERY_S."""
+        now = time.monotonic()
+        failed, stale = None, []
+        with self.lock:
+            ranking = self.ranking
+            if ranking is None or ranking["devices"] is not None:
+                return
+            online = [d["name"] for d in self.devices or [] if d.get("online") and isinstance(d.get("name"), str)]
+            if not online:
+                self.ranking = None
+                failed = ("no device the instance offers is online" if self.devices is not None else
+                          f"the devices could not be listed: {(self.devices_said or {}).get('why')}")
+            else:
+                ranking["devices"] = online[:MOST_RANKED]
+                stale = [d for d in ranking["devices"]
+                         if d not in self.figures_of or now - self.figures_of[d][1] >= FIGURES_EVERY_S]
+                ranking["fetching"] = set(stale)
+        if failed:
+            self.events.put({"event": "ranking", "state": "failed", "why": failed})
+            return
+        self.events.put({"event": "ranking", "state": "asked", "devices": ranking["devices"], "fetching": stale,
+                         "left_out": online[MOST_RANKED:]})
+        for device in stale:
+            self.operator.put(operator.LOOK, lambda device=device: self._figures(device, rank=True))
+
+    def rank_ready(self):
+        """The ranking asked for, once each of its devices has its figures of now or could not have them: (devices
+        {name: {figures, data, last_update_date}}, failed {name: why}, the devices as listed); else None."""
+        with self.lock:
+            ranking = self.ranking
+            if ranking is None or ranking["devices"] is None or ranking["fetching"]:
+                return None
+            self.ranking = None
+        devices, failed = {}, dict(ranking["failed"])
+        for device in ranking["devices"]:
+            if device in failed:
+                continue
+            digest, _, last_update_date = self.figures_of[device]
+            try:
+                with open(state.stored(self._ledger().figures, digest), "rb") as file:
+                    data = file.read()
+            except OSError:
+                failed[device] = "its figures are not kept"
+                continue
+            if hashlib.sha256(data).hexdigest() != digest:
+                failed[device] = "the figures kept are not of their digest"
+                continue
+            devices[device] = {"figures": digest, "data": data, "last_update_date": last_update_date}
+        return devices, failed, list(self.devices or [])
 
     # ------------------------------------------------------------- figures
 
@@ -266,9 +373,10 @@ class Jobs:
             self.operator.put(operator.LOOK, lambda job=job, kept=kept, before=before:
                               self._figures(kept["device"], before, [(job, kept["program"])]))
 
-    def _figures(self, device, before=None, jobs=None):
+    def _figures(self, device, before=None, jobs=None, rank=False):
         """Asks for the figures IBM reports for DEVICE, now or as they were BEFORE a time, and gives them to the
-        builder: for every program of the goal, or for JOBS, [(job, program digest)]."""
+        builder: for every program of the goal, or for JOBS, [(job, program digest)]. RANK: for the ranking asked for,
+        which has the builder hold them itself; the goal's device's are given to the builder all the same."""
         arguments = {"device": device} | ({"before": before} if before else {})
         ran = self.operator.one_call(LOOK_POLICY_NAME, LOOK_SESSION_SECONDS, "device_figures", arguments)
         try:
@@ -278,7 +386,7 @@ class Jobs:
         digest, data, why = said.get("figures"), None, said.get("why") or ran["why"] or ran["reason"]
         if isinstance(digest, str) and re.match(r"^[0-9a-f]{64}$", digest):
             try:
-                with open(os.path.join(self._ledger().figures, digest), "rb") as file:
+                with open(state.stored(self._ledger().figures, digest), "rb") as file:
                     data = file.read()
             except OSError:
                 why = "the figures are not kept"
@@ -287,7 +395,18 @@ class Jobs:
         self.events.put({"event": "figures", "device": device, "before": before, "figures": digest if data else None,
                          "last_update_date": said.get("last_update_date"), "bytes": said.get("bytes"),
                          "qubits": said.get("qubits"), "jobs": [job for job, _ in jobs] if jobs else None,
-                         "why": None if data else why, "session": ran["session"], "took_s": ran["took_s"]})
+                         "ranking": rank, "why": None if data else why, "session": ran["session"],
+                         "took_s": ran["took_s"]})
+        if data is not None and before is None:
+            self.figures_of[device] = (digest, time.monotonic(), said.get("last_update_date"))
+        if rank:
+            with self.lock:
+                if self.ranking is not None:
+                    self.ranking["fetching"].discard(device)
+                    if data is None:
+                        self.ranking["failed"][device] = f"its figures could not be had: {why}"
+            if data is None or device != self.figures_for:
+                return
         if data is not None:
             self.figures_ready.put((device, digest, data, jobs))
         elif not jobs:

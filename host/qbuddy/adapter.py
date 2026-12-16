@@ -189,7 +189,7 @@ class Adapter:
                 and isinstance(figures.get("gates"), list) and isinstance(figures.get("last_update_date"), str)):
             return {"figures": None, "device": device, "why": "IBM's answer is not a device's figures"}
         digest = hashlib.sha256(data).hexdigest()
-        path = os.path.join(self.ledger.figures, digest)
+        path = state.stored(self.ledger.figures, digest)
         if not os.path.exists(path):
             state.write_private(path, data)
         return {"figures": digest, "device": device, "bytes": len(data),
@@ -218,7 +218,7 @@ class Adapter:
     def _program(self, digest):
         """The program's bytes, by digest, checked again; with its format from QBuddy's record."""
         try:
-            with open(os.path.join(self.folder, "programs", digest), "rb") as file:
+            with open(state.stored(os.path.join(self.folder, "programs"), digest), "rb") as file:
                 data = file.read()
         except OSError:
             return None, "the program is not in QBuddy's program store"

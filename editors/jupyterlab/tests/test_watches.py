@@ -32,6 +32,14 @@ if args[0] == "accuracy":
     print(json.dumps({"which": "filed", "right": 3, "of": 3})); sys.exit(0)
 if args[0] == "cards":
     print(json.dumps({"daily_usd": float(args[2]), "spent_today_usd": 0.1, "provider": "Anthropic"})); sys.exit(0)
+if args[0] == "goal" and "--set" not in args:
+    print(json.dumps({"project": args[1], "digest": "d" * 64, "written": {"goal": {"device": "ibm_fez"}}})); sys.exit(0)
+if args[0] == "goal":
+    changes, digest = json.loads(args[args.index("--set") + 1]), args[args.index("--digest") + 1]
+    if digest != "d" * 64:
+        print(json.dumps({"written": False, "why": "qbuddy.toml has changed since the form read it", "problems": []}))
+        sys.exit(1)
+    print(json.dumps({"written": True, "changed": sorted(changes["goal"]), "digest": "e" * 64})); sys.exit(0)
 folder = args[1]
 if os.path.exists(os.path.join(folder, "FAIL")):
     print("qbuddy: that folder is watched already", file=sys.stderr); sys.exit(2)
@@ -98,12 +106,13 @@ class Watches(unittest.TestCase):
 
     def test_only_the_answers_the_watch_takes_are_written_to_it(self):
         for said in ({"answer": "yes", "card": "c1"}, {"answer": "undo", "card": "c1"}, {"answer": "no", "job": "j1"},
-                     {"command": "run", "program": "d" * 64}):
+                     {"command": "run", "program": "d" * 64}, {"command": "devices"}, {"command": "rank"}):
             with self.subTest(said=said):
                 self.assertEqual(json.loads(watches.line_for(said)), said)
         for said in ({"answer": "undo", "job": "j1"}, {"answer": "delete", "card": "c1"}, {"answer": "yes", "card": "c 1"},
                      {"answer": "yes", "card": "c1\n{\"command\":\"run\"}"}, {"command": "settle", "job": "j1"},
-                     {"answer": "yes"}, ["yes", "c1"], {"command": "run", "program": "../x"}):
+                     {"answer": "yes"}, ["yes", "c1"], {"command": "run", "program": "../x"},
+                     {"command": "devices", "program": "x"}, {"command": "rank", "entry": "x"}):
             with self.subTest(said=said), self.assertRaises(watches.WatchError):
                 watches.line_for(said)
 
@@ -154,6 +163,22 @@ class Watches(unittest.TestCase):
         self.assertEqual(said["daily_usd"], 2.5)
         ended = self.events("work/circuits", until=lambda s: s["state"] == "ended")
         self.assertEqual(ended["ended_by"], "restart")
+
+    def test_the_goal_form_reads_and_writes_through_qbuddy_goal_and_a_stale_form_writes_nothing(self):
+        with self.assertRaisesRegex(watches.WatchError, "not watching"):
+            self.watches.goal("work/circuits")
+        self.watches.ensure("work/circuits/bell.py", False, True)
+        self.events("work/circuits", until=lambda s: s["next"] >= 2)
+        said = self.watches.goal("work/circuits")
+        self.assertEqual((said["project"], said["digest"]), (str(self.project), "d" * 64))
+        self.assertEqual(self.watches.set_goal("work/circuits", {"goal": {"want": "learn"}}, "d" * 64),
+                         (True, {"written": True, "changed": ["want"], "digest": "e" * 64}))
+        written, answered = self.watches.set_goal("work/circuits", {"goal": {"want": "learn"}}, "f" * 64)
+        self.assertFalse(written)
+        self.assertIn("changed since the form read it", answered["why"])
+        for changes, digest in (([], "d" * 64), ({"goal": {}}, "d" * 63), ({"goal": {}}, "--digest"), ({}, None)):
+            with self.subTest(changes=changes, digest=digest), self.assertRaises(watches.WatchError):
+                self.watches.set_goal("work/circuits", changes, digest)
 
     def test_a_command_that_cannot_be_started_says_how_to_name_it(self):
         broken = watches.Watches(str(self.served), command=str(self.served / "no-such-qbuddy"))

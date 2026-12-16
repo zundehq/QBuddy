@@ -400,8 +400,74 @@ ${jobs ? `<section>${jobsHtml(jobs.list || [], jobs.accuracy, jobs.hardware)}</s
 <footer>${escapeHtml(spent)}</footer>`;
 }
 
-// The panel: every item, and the whole of the one chosen; and the project's jobs.
-function panelHtml(items, chosen, spend, nonce, cspSource, jobs = null, focus = null) {
+// ------------------------------------------------------------------ the panel's tabs (VS Code)
+
+const TABS = [['findings', 'Findings'], ['goal', 'Goal'], ['cards', 'Cards & hardware']];
+
+function tabsHtml(tab) {
+  return `<nav class="tabs" role="tablist">${TABS.map(([id, label]) => `<button type="button" role="tab" ` +
+    `aria-selected="${id === tab}" data-do="tab" data-tab="${id}">${escapeHtml(label)}</button>`).join('')}</nav>`;
+}
+
+// Why the goal of a project is not taken, above its findings: nothing is read until it is fixed.
+function goalProblemHtml(problems) {
+  if (!problems || !problems.length) return '';
+  return `<div class="qb-banner" role="alert"><strong>The goal has a problem.</strong> Nothing is read until it is ` +
+    `fixed.<ul>${problems.map((p) => `<li>${escapeHtml(p)}</li>`).join('')}</ul>` +
+    '<button type="button" data-do="tab" data-tab="goal">Edit the goal</button></div>';
+}
+
+function seconds0(value) {
+  return typeof value === 'number' && isFinite(value) ? String(Math.round(value)) : '?';
+}
+
+// The Cards & hardware tab. INFO: {spend, model: what `qbuddy model` printed, or null; hardware: {on, ceiling_s,
+// used_s, reserved_s}, the ceiling and use as `qbuddy hardware` printed them}. Keys are never typed here.
+function cardsTabHtml(info) {
+  const spend = info.spend;
+  const limit = spend && spend.limit ? spend.limit : 0;
+  const limits = [[0, 'Off'], [1, '$1'], [2, '$2'], [5, '$5']];
+  const custom = limit && !limits.some(([v]) => v === limit);
+  const pills = limits.map(([value, label]) => `<button type="button" class="qb-pill" data-do="limit" ` +
+    `data-value="${value}" aria-pressed="${value === limit}">${label}</button>`).join('') +
+    `<button type="button" class="qb-pill" data-do="limit" data-value="other" aria-pressed="${Boolean(custom)}">` +
+    `${custom ? `$${limit.toFixed(2)}` : 'Other…'}</button>`;
+  const model = info.model;
+  const provider = (model && model.provider_name) || (spend && spend.provider) || null;
+  const kept = model && (model.key_kept || model.provider_name === ON_THIS_MACHINE);
+  const keyLine = !model ? '' : model.provider_name === ON_THIS_MACHINE ? 'Served on this machine: no key is needed.'
+    : kept ? 'A key is kept for this provider.' : 'No key is kept for this provider: in a terminal, qbuddy key model';
+  const hw = info.hardware || {};
+  const ceiling = typeof hw.ceiling_s === 'number' && hw.ceiling_s > 0 ? hw.ceiling_s : null;
+  const used = (hw.used_s || 0) + (hw.reserved_s || 0);
+  const share = ceiling ? Math.min(100, Math.round(100 * used / ceiling)) : 0;
+  const meter = ceiling ? `<div class="qb-meter-line"><span>QPU time in any 28 days</span><span>${seconds0(hw.used_s)} s ` +
+    `used${hw.reserved_s ? `, ${seconds0(hw.reserved_s)} s held` : ''} of ${seconds0(ceiling)} s · ` +
+    `${seconds0(Math.max(0, ceiling - used))} s left</span></div><progress class="qb-meter" max="${ceiling}" ` +
+    `value="${Math.min(used, ceiling)}" aria-label="QPU time used, ${share}% of the ceiling"></progress>` +
+    '<p class="quiet">Each job is sent only after your yes, and never past this ceiling. It uses QPU time from your own ' +
+    'IBM plan; QBuddy itself charges nothing.</p>'
+    : '<p class="quiet">Hardware stays off until you choose the IBM instance and a ceiling of QPU time, in a terminal: ' +
+      '<code>qbuddy hardware --instance CRN --ceiling SECONDS</code></p>';
+  return `<section class="qb-tab"><h2>Cards</h2>
+<p class="quiet">${escapeHtml(whoIsPaid(provider))}</p>
+<div class="qb-field"><span class="qb-label">Daily limit</span><div class="qb-row">${pills}</div>
+<span class="quiet">${escapeHtml(spend ? moneyLine(spend) + '.' : 'Cards are off: no card is asked for by itself.')}</span></div>
+<div class="qb-field"><span class="qb-label">Written by</span>
+<span>${model ? escapeHtml(`${model.model} · ${provider}`) : '<span class="quiet">Reading…</span>'}</span>
+${keyLine ? `<span class="quiet ${kept ? 'qb-ok' : 'qb-warn-text'}">${escapeHtml(keyLine)}</span>` : ''}
+<span class="quiet">Another provider is chosen in a terminal, with <code>qbuddy model</code>.</span></div>
+<hr>
+<div class="qb-row qb-between"><h2>Jobs on IBM's hardware</h2><button type="button" class="qb-switch" role="switch"
+ aria-checked="${Boolean(hw.on)}" aria-label="Jobs on IBM's hardware" data-do="hardware"${ceiling ? '' : ' disabled'}><span></span></button></div>
+${meter}
+<div class="qb-keys">Keys are typed in a terminal, never here: <code>qbuddy key model</code> · <code>qbuddy key ibm</code></div>
+</section>`;
+}
+
+// The panel: every item, and the whole of the one chosen; and the project's jobs. With PARTS, {tab, goal, cards,
+// problems}, it has three tabs: findings, the goal form (PARTS.goal: {html, data, heading}) and Cards & hardware.
+function panelHtml(items, chosen, spend, nonce, cspSource, jobs = null, focus = null, parts = null) {
   return `<!DOCTYPE html>
 <html lang="en"><head><meta charset="utf-8">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src ${cspSource} 'nonce-${nonce}'; script-src 'nonce-${nonce}';">
@@ -420,23 +486,93 @@ footer { color: var(--vscode-descriptionForeground); font-size: 0.9em; margin: 1
 ul.jobs { list-style: none; padding: 0; } ul.jobs li { padding: 6px 8px; margin: 2px 0; border-left: 3px solid var(--vscode-editorInfo-foreground); }
 ul.jobs li.offered { border-left-color: var(--vscode-editorWarning-foreground); }
 .result { display: block; font-weight: 600; } .accuracy { font-weight: 600; }
+${parts ? TAB_STYLE : ''}
 </style></head><body>
-${panelBody(items, chosen, spend, jobs)}
+${parts ? tabsHtml(parts.tab) : ''}
+${!parts || parts.tab === 'findings' ? (parts ? goalProblemHtml(parts.problems) : '') + panelBody(items, chosen, spend, jobs) : ''}
+${parts && parts.tab === 'goal' ? parts.goal.html : ''}
+${parts && parts.tab === 'cards' ? cardsTabHtml(parts.cards) : ''}
+${parts && parts.tab === 'goal' && parts.goal.data ? `<script type="application/json" id="qb-goal-data">` +
+  `${JSON.stringify(parts.goal.data).replace(/</g, '\\u003c')}</script>` : ''}
 <script nonce="${nonce}">
 const vscode = acquireVsCodeApi();
 document.addEventListener('click', (e) => {
   const target = e.target.closest('[data-do]');
-  if (target) vscode.postMessage({ do: target.dataset.do, card: target.dataset.card, item: target.dataset.item,
-    job: target.dataset.job });
+  if (target && !target.disabled) vscode.postMessage(Object.assign({}, target.dataset));
+});
+document.addEventListener('change', (e) => {
+  const target = e.target.closest('select[data-choose]');
+  if (target) vscode.postMessage({ do: target.dataset.choose, value: target.value });
 });
 ${focus === 'jobs' ? "const jobs = document.getElementById('jobs'); if (jobs) jobs.scrollIntoView();" : ''}
+${parts && parts.tab === 'goal' && parts.goal.data ? `${goalform.script()}
+const data = JSON.parse(document.getElementById('qb-goal-data').textContent);
+const form = goalForm.wire(document, { described: data.described, live: data.live, mode: data.mode,
+  post: (m) => vscode.postMessage(m),
+  onChange: (s) => vscode.postMessage({ do: 'goalDirty', dirty: goalForm.anyChange(s.changes) }) });
+window.addEventListener('message', (e) => { if (form && e.data && e.data.type === 'live') form.setLive(e.data.live); });` : ''}
 </script></body></html>`;
 }
+
+// The goal form and the tabs, in VS Code's colours.
+const TAB_STYLE = `
+nav.tabs { display: flex; gap: 4px; border-bottom: 1px solid var(--vscode-panel-border, #444); margin: 8px 0 14px; }
+nav.tabs button { background: none; color: var(--vscode-descriptionForeground); border: none; border-bottom: 2px solid transparent;
+  padding: 8px 10px 9px; margin: 0; }
+nav.tabs button[aria-selected="true"] { color: var(--vscode-foreground); border-bottom-color: var(--vscode-focusBorder); }
+.qb-banner { border: 1px solid var(--vscode-inputValidation-errorBorder, #be1100); background: var(--vscode-inputValidation-errorBackground, rgba(190,17,0,0.15));
+  padding: 10px 12px; border-radius: 4px; margin: 0 0 14px; line-height: 1.45; }
+.qb-banner ul { margin: 6px 0; padding-left: 18px; } .qb-banner button { margin-top: 4px; }
+form.qb-goal, .qb-tab { display: flex; flex-direction: column; gap: 16px; max-width: 640px; line-height: 1.4; }
+.qb-field { display: flex; flex-direction: column; gap: 6px; border: none; padding: 0; margin: 0; }
+.qb-label { font-weight: 600; padding: 0; }
+.qb-row { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; } .qb-between { justify-content: space-between; }
+.qb-pair > .qb-field { flex: 1 1 180px; }
+.qb-hint, .quiet { color: var(--vscode-descriptionForeground); font-size: 0.92em; }
+.qb-wrong, .qb-hint.qb-wrong { color: var(--vscode-errorForeground); border-color: var(--vscode-inputValidation-errorBorder) !important; }
+.qb-warn, .qb-warn-text { color: var(--vscode-editorWarning-foreground); font-size: 0.92em; } .qb-ok { color: var(--vscode-testing-iconPassed, #73c991); }
+select, input[type="text"], input:not([type]), input[type="number"], input[type="date"] { background: var(--vscode-input-background);
+  color: var(--vscode-input-foreground); border: 1px solid var(--vscode-input-border, #555); border-radius: 3px; padding: 4px 6px; font: inherit; }
+select { max-width: 100%; } #qb-accuracy { width: 70px; } #qb-budget { width: 70px; }
+.qb-pill { border-radius: 14px; border: 1px solid var(--vscode-input-border, #555); background: none; color: var(--vscode-foreground); padding: 4px 12px; margin: 0; }
+.qb-pill[aria-pressed="true"] { background: var(--vscode-button-background); color: var(--vscode-button-foreground); border-color: var(--vscode-focusBorder); }
+.qb-pill span { opacity: 0.75; }
+.qb-choice { flex: 1 1 200px; display: flex; flex-direction: column; gap: 3px; padding: 10px 12px; border-radius: 5px; cursor: pointer;
+  border: 1px solid var(--vscode-input-border, #555); background: var(--vscode-input-background); }
+.qb-choice.qb-on { border-color: var(--vscode-focusBorder); } .qb-choice input { position: absolute; opacity: 0; }
+.qb-choice span { color: var(--vscode-descriptionForeground); font-size: 0.92em; }
+.qb-choice:focus-within { outline: 1px solid var(--vscode-focusBorder); }
+.qb-file { display: flex; gap: 8px; align-items: center; min-height: 24px; } .qb-note { color: var(--vscode-descriptionForeground); font-size: 0.9em; }
+.qb-effects { border: 1px solid var(--vscode-focusBorder); border-radius: 5px; padding: 10px 12px; }
+.qb-effects ul { margin: 6px 0 0; padding-left: 18px; } .qb-effects pre { margin: 4px 0 0; }
+.qb-rank { margin-top: 8px; border: 1px solid var(--vscode-panel-border); border-radius: 5px; padding: 8px 10px; }
+.qb-rank-head { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+.qb-rank-table { width: 100%; border-collapse: collapse; margin: 6px 0; }
+.qb-rank-table th { text-align: left; font-weight: 600; color: var(--vscode-descriptionForeground); padding: 2px 6px;
+  border-bottom: 1px solid var(--vscode-panel-border); }
+.qb-rank-table td { padding: 3px 6px; } .qb-rank-table tr.qb-best td { font-weight: 600; }
+.qb-rank-table th:last-child, .qb-rank-table td:last-child { text-align: right; white-space: nowrap; }
+.qb-actions { display: flex; gap: 8px; align-items: center; } .qb-actions a { margin-left: auto; color: var(--vscode-textLink-foreground); }
+button:disabled { opacity: 0.5; cursor: default; }
+.qb-switch { width: 40px; height: 22px; border-radius: 11px; padding: 0; position: relative; background: var(--vscode-input-border, #555); }
+.qb-switch span { position: absolute; top: 3px; left: 3px; width: 16px; height: 16px; border-radius: 8px; background: var(--vscode-foreground); }
+.qb-switch[aria-checked="true"] { background: var(--vscode-button-background); } .qb-switch[aria-checked="true"] span { left: 21px; }
+.qb-meter-line { display: flex; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
+progress.qb-meter { width: 100%; height: 6px; border: none; border-radius: 3px; background: var(--vscode-input-background); accent-color: var(--vscode-button-background); }
+progress.qb-meter::-webkit-progress-bar { background: var(--vscode-input-background); border-radius: 3px; }
+progress.qb-meter::-webkit-progress-value { background: var(--vscode-button-background); border-radius: 3px; }
+.qb-tab h2 { margin: 0; } form.qb-goal[data-mode="setup"] .qb-effects ul { list-style: none; padding-left: 0; }
+.qb-keys { padding: 10px 12px; border-radius: 5px; background: var(--vscode-textCodeBlock-background); font-size: 0.92em; }
+hr { border: none; border-top: 1px solid var(--vscode-panel-border, #444); width: 100%; }
+.qb-goal-head h2 { margin: 0; } .qb-goal-head p { margin: 4px 0 0; }
+`;
+
+const goalform = require('./goalform');
 
 module.exports = {
   NAMES, escapeMarkdown, escapeHtml, analyserName, headline, stage, canApply, editLine, diffLine, checkLine, hover,
   placeName,
   panelHtml, panelBody, whoIsPaid, moneyLine,
   when, figuresPhrase, predictedLine, offerMessage, jobState, resultLine, measuredNotice, lenses, accuracyLine,
-  jobsHtml,
+  jobsHtml, tabsHtml, goalProblemHtml, cardsTabHtml,
 };

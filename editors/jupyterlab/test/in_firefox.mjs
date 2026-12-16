@@ -114,8 +114,9 @@ async function main() {
         .map((m) => ({ text: m.textContent, kind: [...m.classList].find((c) => c.startsWith('cm-lintRange-')) })))`));
     }
   }
+  if (!process.argv[5]) await aGoal(evaluate, waitFor, call, context);
   if (process.argv[5] === 'edit') await anEdit(evaluate, waitFor);
-  if (process.argv[5] === 'job') await aJob(evaluate, waitFor);
+  if (process.argv[5] === 'job') await aJob(evaluate, waitFor, call, context);
   // What the watch said of commands, answers and jobs, as the server keeps it: to say why, when a step was not done.
   found.events = JSON.parse(await evaluate(`fetch('/qbuddy/events?project=proj&after=0').then((r) => r.json())
     .then((said) => JSON.stringify(said.events.filter((e) => ['command', 'answer', 'job', 'failed'].includes(e.event))
@@ -143,6 +144,39 @@ const CELL = `(() => {
   return JSON.stringify({ source: Array.isArray(cell.source) ? cell.source.join('') : cell.source,
     outputs: cell.outputs.length, dirty: widget.context.model.dirty });
 })()`;
+
+// The goal, changed from its dialog: a preset and a choice, what saving does said, a wrong value refused before it is
+// sent, and the goal saved, said, and shown in the panel once the watch has read it.
+async function aGoal(evaluate, waitFor, call, context) {
+  const goal = found.goal = {};
+  const button = `document.querySelector('#qbuddy-panel [data-do="goal"]')`;
+  if (!(await waitFor(button, 30000, 'the panel shows the goal'))) return;
+  goal.line = await evaluate("document.querySelector('#qbuddy-panel .qbuddy-goal').innerText");
+  await evaluate(`${button}.click()`);
+  if (!(await waitFor("document.querySelector('.qbuddy-goal-form form.qb-goal')", 15000, 'the goal form is open'))) return;
+  const accept = "document.querySelector('.jp-Dialog .jp-mod-accept')";
+  goal.saveAtFirst = await evaluate(`${accept}.disabled`);
+  await evaluate(`document.querySelector('.qbuddy-goal-form [data-preset="0.05"]').click()`);
+  await evaluate(`document.querySelector('.qbuddy-goal-form input[name="qb-want"][value="learn"]').click()`);
+  goal.pressed = await evaluate(`document.querySelector('.qbuddy-goal-form [data-preset="0.05"]').getAttribute('aria-pressed')`);
+  goal.effects = await evaluate("document.querySelector('.qbuddy-goal-form .qb-effects').innerText");
+  await evaluate(`(() => { const a = document.getElementById('qb-accuracy'); a.value = '2';
+    a.dispatchEvent(new Event('input', { bubbles: true })); })()`);
+  goal.wrongHint = await evaluate(`document.querySelector('.qbuddy-goal-form [data-hint="accuracy"]').innerText`);
+  goal.saveWhenWrong = await evaluate(`${accept}.disabled`);
+  await evaluate(`document.querySelector('.qbuddy-goal-form [data-preset="0.05"]').click()`);
+  goal.saveWhenRight = await evaluate(`${accept}.disabled`);
+  const image = await call('browsingContext.captureScreenshot', { context });
+  fs.writeFileSync(shot.replace(/\.png$/, '-goal.png'), Buffer.from(image.data, 'base64'));
+  await evaluate(`${accept}.click()`);
+  await waitFor("[...document.querySelectorAll('.Toastify__toast')].some((t) => t.innerText.includes('saved qbuddy.toml'))",
+    15000, 'the goal is saved, and it is said');
+  if (await waitFor("document.querySelector('#qbuddy-panel .qbuddy-goal') && " +
+    "document.querySelector('#qbuddy-panel .qbuddy-goal').innerText.includes('within 0.05')", 60000,
+  'the panel shows the new goal')) {
+    goal.after = await evaluate("document.querySelector('#qbuddy-panel .qbuddy-goal').innerText");
+  }
+}
 
 async function anEdit(evaluate, waitFor) {
   const edit = found.edit = {};
@@ -175,7 +209,7 @@ async function anEdit(evaluate, waitFor) {
   edit.panel = await evaluate("document.getElementById('qbuddy-panel').innerText");
 }
 
-async function aJob(evaluate, waitFor) {
+async function aJob(evaluate, waitFor, call, context) {
   const job = found.job = {};
   const button = (what) => `document.querySelector('#qbuddy-panel [data-do="${what}"]')`;
   const dialog = "document.querySelector('.jp-Dialog')";
@@ -230,6 +264,30 @@ async function aJob(evaluate, waitFor) {
       lensRows: [...document.querySelectorAll('.qbuddy-lenses')].map((r) => r.closest('.jp-FileEditor') ? 'file' : 'notebook'),
       programs: (document.querySelector('#qbuddy-panel .programs') || {}).innerText })`));
   }
+  await aRanking(evaluate, waitFor, call, context);
+}
+
+// The devices ranked for the goal's programs, in the goal's dialog, as it opens with hardware on; the best chosen
+// from it, and the device the code compiles for warned of. Nothing is saved.
+async function aRanking(evaluate, waitFor, call, context) {
+  const rank = found.rank = {};
+  await evaluate("window.jupyterapp.commands.execute('qbuddy:edit-goal')");
+  const table = "document.querySelector('.qbuddy-goal-form .qb-rank-table')";
+  if (!(await waitFor(table, 120000, 'the devices are ranked for the goal\'s programs'))) {
+    rank.box = await evaluate("(document.querySelector('.qbuddy-goal-form [data-rank]') || {}).innerText || null");
+    return;
+  }
+  rank.head = await evaluate("document.querySelector('.qbuddy-goal-form .qb-rank-head').innerText");
+  rank.rows = JSON.parse(await evaluate(`JSON.stringify([...${table}.querySelectorAll('tbody tr')]
+    .map((r) => [...r.querySelectorAll('td')].map((d) => d.innerText)))`));
+  rank.option = await evaluate("[...document.querySelectorAll('#qb-device option')].map((o) => o.innerText).join('\\n')");
+  await evaluate("document.querySelector('.qbuddy-goal-form [data-use]').click()");
+  rank.chosen = await evaluate("document.getElementById('qb-device').value");
+  rank.warned = await evaluate("document.querySelector('.qbuddy-goal-form [data-warn=\"device\"]').innerText");
+  rank.button = await evaluate("Boolean(document.querySelector('.qbuddy-goal-form [data-use]'))");
+  const image = await call('browsingContext.captureScreenshot', { context });
+  fs.writeFileSync(shot.replace(/\.png$/, '-ranked.png'), Buffer.from(image.data, 'base64'));
+  await evaluate("[...document.querySelectorAll('.jp-Dialog button')].find((b) => b.innerText.trim() === 'Cancel').click()");
 }
 
 main().catch((error) => { found.error = String(error && error.stack || error); }).finally(async () => {

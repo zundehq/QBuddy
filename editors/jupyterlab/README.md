@@ -27,6 +27,20 @@ kernel details changed, the extension saves it before answering, as JupyterLab w
 it asks you to save or revert it first: QBuddy's edit is to the file as saved. After QBuddy writes, an open copy of the
 file is reloaded to show it.
 
+## The goal
+
+Each project in QBuddy's panel shows its goal, `ibm_fez · within 0.1 · learn`, with **Edit goal**; or, when the goal
+has a problem, such as a misspelt setting, what is wrong and where, with **Fix the goal**. Either opens the goal in a
+dialog: the device, how close is close enough, the budget, the deadline, whether you want to learn the techniques or
+have them applied, and the files to read, with what saving will do. Saving writes only the lines you changed, through
+`qbuddy goal`, so your comments in `qbuddy.toml` stay; nothing is written if the file changed since the dialog read
+it. **QBuddy: Change the goal…** opens it from the command palette.
+
+With **QBuddy: Hardware** on, the dialog offers the devices your IBM instance offers, with the jobs waiting at each,
+and ranks them for your programs: each compiled the same way for each device, under the figures IBM reports for it
+now, and judged by the chance it runs with no error at all. The best is named, with a button to choose it; it is a
+prediction, not a measurement, and costs nothing.
+
 ## Jobs on IBM's hardware
 
 With the **Hardware** setting on (Settings → Settings Editor → QBuddy), the watch runs with `--hardware`. Above the
@@ -64,7 +78,7 @@ If you have no JupyterLab yet, an environment of its own will do; JupyterLab com
 
     python3 -m venv ~/.cache/qbuddy/jupyterlab-venv
     ~/.cache/qbuddy/jupyterlab-venv/bin/pip install qbuddy-jupyterlab
-    ~/.cache/qbuddy/jupyterlab-venv/bin/jupyter lab ~/qbuddy/circuits
+    ~/.cache/qbuddy/jupyterlab-venv/bin/jupyter lab ~/qbuddy/tour     # QBuddy's tour: six lessons, five with a slip
 
 The server's part starts `qbuddy` from, in order: `c.QBuddy.command` in a Jupyter server config file, the
 `QBUDDY_COMMAND` environment variable, or your `PATH` (`ln -s ~/qbuddy/bin/qbuddy ~/.local/bin/qbuddy`). It answers

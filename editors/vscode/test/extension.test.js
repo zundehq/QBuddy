@@ -31,6 +31,7 @@ const picks = [];             // what each quick pick offered
 const registered = { hover: [], actions: [], lenses: [], commands: new Map(), diagnostics: new Map() };
 const afterClose = [];        // what the extension did to an output or underlines VS Code had closed
 const status = { text: '', tooltip: '', shown: false, show() { this.shown = true; }, hide() { this.shown = false; }, dispose() {} };
+const goalStatus = { text: '', tooltip: '', shown: false, show() { this.shown = true; }, hide() { this.shown = false; }, dispose() {} };
 let webview = null;
 const config = {};
 const nothing = () => ({ dispose() {} });
@@ -67,7 +68,7 @@ const vscode = {
       const write = (text) => { if (closed) afterClose.push(`output: ${text}`); };
       return { appendLine: write, append: write, dispose() { closed = true; } };
     },
-    createStatusBarItem: () => status,
+    createStatusBarItem: (alignment, priority) => (priority === 101 ? goalStatus : status),
     showWarningMessage: message,
     showInformationMessage: message,
     showQuickPick: (items) => { picks.push(items); return Promise.resolve(items[0]); },
@@ -107,6 +108,7 @@ const vscode = {
 const load = Module._load;
 Module._load = function (name, ...rest) { return name === 'vscode' ? vscode : load.call(this, name, ...rest); };
 const extension = require('../extension');
+const goalform = require('../lib/goalform');
 
 test('when VS Code shuts QBuddy down, nothing is written to the output or the underlines it has closed', async () => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'qbuddy-vscode-'));
@@ -551,3 +553,128 @@ process.on('SIGTERM', () => { say({ event: 'stopped' }); process.exit(0); });
     fs.rmSync(root, { recursive: true, force: true });
   }
 });
+
+// A stand-in qbuddy whose watch prints EVENTS and whose `goal` is QBuddy's own, from this checkout: the form reads
+// and writes qbuddy.toml through the real host. `model` and `hardware` print what the Cards & hardware tab reads.
+function goalQbuddy(root, events) {
+  const real = path.join(__dirname, '..', '..', '..', 'bin', 'qbuddy');
+  const fake = path.join(root, 'qbuddy');
+  const heard = path.join(root, 'heard.txt');
+  fs.writeFileSync(fake, `#!${process.execPath}
+const fs = require('fs');
+const { spawnSync } = require('child_process');
+const verb = process.argv[2];
+if (verb === 'goal') {
+  const done = spawnSync(${JSON.stringify(real)}, process.argv.slice(2), { encoding: 'utf8' });
+  process.stdout.write(done.stdout); process.stderr.write(done.stderr); process.exit(done.status);
+}
+if (verb === 'model') { process.stdout.write(JSON.stringify({ provider: 'anthropic', model: 'claude-opus-5-5',
+  provider_name: 'Anthropic', key_kept: false }) + '\\n'); process.exit(0); }
+if (verb === 'hardware') { process.stdout.write(JSON.stringify({ instance: 'crn:v1:never-shown', window_ceiling_seconds: 60,
+  used_s: 39, reserved_s: 1 }) + '\\n'); process.exit(0); }
+if (verb !== 'watch') process.exit(0);
+fs.appendFileSync(${JSON.stringify(heard)}, JSON.stringify(process.argv.slice(2)) + '\\n');
+process.stdout.write(${JSON.stringify(events.map((e) => JSON.stringify(e)).join('\n') + '\n')});
+process.stdin.setEncoding('utf8');
+process.stdin.on('data', (chunk) => fs.appendFileSync(${JSON.stringify(heard)}, chunk));
+process.on('SIGTERM', () => { process.stdout.write('{"event":"stopped"}\\n'); process.exit(0); });
+setInterval(() => {}, 1000);
+`, { mode: 0o755 });
+  return { fake, heard };
+}
+
+function goalData() {
+  const found = /<script type="application\/json" id="qb-goal-data">([\s\S]*?)<\/script>/.exec(webview.html);
+  return found ? JSON.parse(found[1]) : null;
+}
+
+test('the goal is changed from a form: its problem is shown, it is mended in its line, and a stale form writes nothing',
+  async () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'qbuddy-vscode-'));
+    const toml = path.join(root, 'qbuddy.toml');
+    fs.writeFileSync(toml, '[goal]\ndevice = "ibm_fez"\nacuracy = 0.1   # close enough\n\n[build]\nrun = ["bell.py"]\n');
+    fs.writeFileSync(path.join(root, 'bell.py'), 'from qiskit_ibm_runtime import SamplerV2\n');
+    const { fake, heard } = goalQbuddy(root, [
+      { event: 'goal', found: true, goal: null, problems: ['goal.acuracy is not a setting QBuddy knows'] },
+      { event: 'watching', root, files: 2 }]);
+    config.command = fake;
+    vscode.workspace.workspaceFolders = [{ uri: { fsPath: root } }];
+    const context = { subscriptions: [] };
+    try {
+      extension.activate(context);
+      // The status bar's goal button says the goal has a problem, and the findings say so above them.
+      await until(() => goalStatus.shown && goalStatus.text === '$(warning) QBuddy goal');
+      assert.match(goalStatus.tooltip, /goal\.acuracy is not a setting QBuddy knows\. Nothing is read until it is fixed/);
+      vscode.commands.executeCommand('qbuddy.showPanel');
+      await until(() => webview && webview.html.includes('The goal has a problem'));
+      assert.match(webview.html, /data-do="tab" data-tab="goal">Edit the goal</);
+
+      // The form: the problem where it is, and the misspelt value read as the setting it looks like.
+      webview.handler({ do: 'tab', tab: 'goal' });
+      await until(() => goalData());
+      const data = goalData();
+      assert.strictEqual(data.mode, 'goal');
+      assert.match(webview.html, /qbuddy\.toml, line 3: goal\.acuracy is not a setting QBuddy knows\. It looks like/);
+      assert.match(webview.html, /id="qb-accuracy" data-field="accuracy" inputmode="decimal" placeholder="none"\s+value="0\.1"/);
+      assert.strictEqual((webview.html.match(/<script nonce=/g) || []).length, 1);
+
+      // Saved as the form sends it: the line is mended in its place, with its comment.
+      const changes = goalform.changesOf(data.described, goalform.initial(data.described));
+      webview.handler({ do: 'saveGoal', changes, digest: data.described.digest, mode: 'goal' });
+      await until(() => fs.readFileSync(toml, 'utf8').includes('accuracy = 0.1   # close enough'));
+      assert.ok(!fs.readFileSync(toml, 'utf8').includes('acuracy'));
+      await until(() => goalData() && goalData().described.problems.length === 0);
+
+      // A form read before the file changed writes nothing, says why, and is read again.
+      fs.appendFileSync(toml, '# changed by hand\n');
+      webview.handler({ do: 'saveGoal', changes: { goal: { want: 'learn' }, build: {} }, digest: data.described.digest,
+        mode: 'goal' });
+      await until(() => told.some((m) => m.includes('QBuddy did not save the goal: qbuddy.toml has changed since the form read it')));
+      assert.ok(!fs.readFileSync(toml, 'utf8').includes('want'));
+      await until(() => goalData() && goalData().described.digest !== data.described.digest);
+
+      // Cards & hardware: the limit, who writes the cards, the 28 days; the IBM instance is never shown.
+      webview.handler({ do: 'tab', tab: 'cards' });
+      await until(() => webview.html.includes('39 s used, 1 s held of 60 s · 20 s left'));
+      assert.match(webview.html, /claude-opus-5-5 · Anthropic/);
+      assert.match(webview.html, /No key is kept for this provider: in a terminal, qbuddy key model/);
+      assert.match(webview.html, /Keys are typed in a terminal, never here/);
+      assert.ok(!webview.html.includes('crn:'));
+      assert.match(fs.readFileSync(heard, 'utf8'), /\["watch"/);
+    } finally {
+      await extension.deactivate();
+      fs.rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+test('a folder with Qiskit programs and no qbuddy.toml is offered QBuddy, set up in four questions, and watched',
+  async () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'qbuddy-vscode-'));
+    fs.writeFileSync(path.join(root, 'bell.py'), 'from qiskit_ibm_runtime import SamplerV2\n' +
+      'backend = service.backend("ibm_fez")\nSamplerV2(mode=backend)\n');
+    fs.writeFileSync(path.join(root, 'helpers.py'), 'print(1)\n');
+    const { fake, heard } = goalQbuddy(root, [{ event: 'watching', root, files: 2 }]);
+    config.command = fake;
+    vscode.workspace.workspaceFolders = [{ uri: { fsPath: root } }];
+    pressed.push('Set up QBuddy');
+    const context = { subscriptions: [] };
+    try {
+      extension.activate(context);
+      await until(() => told.some((m) => m.includes('QBuddy found 1 Qiskit program in')));
+      assert.ok(told.some((m) => m.endsWith('Set it up to read them on every save?')));
+      await until(() => goalData() && goalData().mode === 'setup');
+      assert.match(webview.html, /Set up QBuddy · 4 questions/);
+      assert.match(webview.html, /bell\.py<\/span><span class="qb-note">script · uses a Sampler · ibm_fez/);
+      const data = goalData();
+      const values = goalform.setupValues(data.described, data.live);
+      assert.deepStrictEqual([values.device, values.run], ['ibm_fez', ['bell.py']]);
+      webview.handler({ do: 'saveGoal', changes: goalform.changesOf(null, values), digest: 'none', mode: 'setup' });
+      await until(() => fs.existsSync(path.join(root, 'qbuddy.toml')) && fs.existsSync(heard));
+      assert.match(fs.readFileSync(path.join(root, 'qbuddy.toml'), 'utf8'), /\[goal\]\ndevice = "ibm_fez"\naccuracy = 0\.1\nwant = "learn"\n/);
+      assert.deepStrictEqual(JSON.parse(fs.readFileSync(heard, 'utf8').split('\n')[0]), ['watch', root]);
+      await until(() => told.some((m) => m.startsWith('QBuddy is set up for')));
+    } finally {
+      await extension.deactivate();
+      fs.rmSync(root, { recursive: true, force: true });
+    }
+  });

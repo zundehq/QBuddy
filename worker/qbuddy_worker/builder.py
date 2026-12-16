@@ -60,8 +60,10 @@ MOST_TIME_LIMIT = 600
 # How long reading one job's results may take.
 RESULTS_TIME_LIMIT = 60
 PREDICT_TIME_LIMIT = 60
+RANK_TIME_LIMIT = 120
+MOST_RANKED_DEVICES = 6
 MOST_FIGURES_BYTES = 8 << 20
-MOST_FIGURES_HELD = 8
+MOST_FIGURES_HELD = 16
 
 
 def say(message):
@@ -471,6 +473,59 @@ class Builder:
         return {**about, "version": outcomes.VERSION, "took_ms": round((time.monotonic() - began) * 1000, 1),
                 **said}
 
+    # ------------------------------------------------------------ ranking
+
+    def rank(self, request):
+        """Figures a held program on each device whose held figures the request names, compiled the same way for
+        each, in a forked process, in its time limit (decision 0026)."""
+        from . import analysers, ranking
+
+        about = {"kind": "ranked", "id": request.get("id"), "sha256": request.get("sha256")}
+        program_data = self.held.get(request.get("sha256"))
+        if program_data is None:
+            return {**about, "kind": "refused", "why": "no program of that digest is held: hold it first"}
+        named = request.get("devices")
+        if not isinstance(named, dict) or not 0 < len(named) <= MOST_RANKED_DEVICES:
+            return {**about, "kind": "refused",
+                    "why": f"name from 1 to {MOST_RANKED_DEVICES} devices, each with the digest of its figures"}
+        for device, figures in named.items():
+            if figures not in self.figures:
+                return {**about, "kind": "refused", "why": f"no figures of that digest are held for {device}: "
+                                                           "send them first"}
+            if self.figures[figures][0] != device:
+                return {**about, "kind": "refused", "why": f"the figures are {self.figures[figures][0]}'s, "
+                                                           f"not {device}'s"}
+
+        def work(write):
+            from . import standins
+
+            try:
+                with warnings.catch_warnings():
+                    warnings.simplefilter("ignore")
+                    program = analysers.Program(program_data, request.get("device"), None,
+                                                given=self.given.get(request["sha256"]))
+                    targets, unknown = {}, {}
+                    for device, figures in named.items():
+                        target = standins.reported_target(device, self.figures[figures][1])
+                        if target is None:
+                            unknown[device] = {"why": "QBuddy knows no layout of it: qiskit-ibm-runtime has no fake "
+                                                      "of it"}
+                        else:
+                            targets[device] = target
+                    said = ranking.rank(program, targets)
+                    said["devices"].update(unknown)
+                answer = {"identity": program.identity, **said}
+            except Exception as error:  # a fault in ranking is the ranking's, said
+                answer = {"failed": f"{type(error).__name__}: {str(error)[:300]}"}
+            line = (json.dumps(answer, separators=(",", ":")) + "\n").encode()
+            view = memoryview(line)
+            while view:
+                view = view[os.write(write, view):]
+
+        began = time.monotonic()
+        said = self._once(work, RANK_TIME_LIMIT)
+        return {**about, "version": ranking.VERSION, "took_ms": round((time.monotonic() - began) * 1000, 1), **said}
+
     # ------------------------------------------------------------ results
 
     def results(self, request):
@@ -719,6 +774,8 @@ def main():
             say(builder.hold_figures(request))
         elif op == "predict":
             say(builder.predict(request))
+        elif op == "rank":
+            say(builder.rank(request))
         elif op == "ping":
             say({"kind": "pong", "id": request.get("id"), "threads": threads()})
         else:

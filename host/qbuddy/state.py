@@ -9,7 +9,10 @@ program store holds the developer's programs.
 
 import fcntl
 import os
+import re
 import stat
+
+DIGEST = re.compile(r"[0-9a-f]{64}")
 
 
 class StateError(Exception):
@@ -32,6 +35,20 @@ def private_folder(path):
         raise StateError(f"{path} is not a folder of this account's")
     if stat.S_IMODE(details.st_mode) != 0o700:
         os.chmod(path, 0o700)
+    return path
+
+
+def stored(store, digest):
+    """The path of the file named DIGEST in STORE, a folder of files each named by the SHA-256 of its bytes. A name
+    that is not a SHA-256 digest, 64 lowercase hexadecimal digits, is no file of the store's: FileNotFoundError, as for
+    one that is not there. So a name that comes from outside, such as a digest in a call through zunde's gateway,
+    reaches no file but the store's own, whatever it holds."""
+    if not isinstance(digest, str) or not DIGEST.fullmatch(digest):
+        raise FileNotFoundError("not a digest: no file of the store's has that name")
+    store = os.path.realpath(store)
+    path = os.path.realpath(os.path.join(store, digest))
+    if not path.startswith(store + os.sep):
+        raise FileNotFoundError("not a file of the store's")
     return path
 
 

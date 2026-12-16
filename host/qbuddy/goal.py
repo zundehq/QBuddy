@@ -79,6 +79,11 @@ def read(root):
         return None, []
     except (OSError, tomllib.TOMLDecodeError) as error:
         return None, [f"{FILE} cannot be read: {error}"]
+    return check(data)
+
+
+def check(data):
+    """(Goal or None, problems), from what a goal file says, as tomllib reads it."""
     problems = []
     for key in data:
         if key not in ("goal", "build"):

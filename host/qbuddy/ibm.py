@@ -277,6 +277,13 @@ def device_summary(devices):
     return sorted(kept, key=lambda d: d["name"])[:MOST_DEVICES]
 
 
+def least_busy(devices):
+    """The name of the online device with the fewest jobs waiting, as qiskit-ibm-runtime's `least_busy` chooses it;
+    None if no online device says its queue. A queue is jobs, not time: IBM gives no wait."""
+    online = [d for d in devices or () if d.get("online") and isinstance(d.get("queue_length"), int)]
+    return min(online, key=lambda d: (d["queue_length"], d["name"]))["name"] if online else None
+
+
 CALIBRATION = re.compile(r"^[\x21-\x7e]{1,128}$")
 
 

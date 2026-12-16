@@ -14,6 +14,7 @@ const os = require('os');
 const path = require('path');
 const { Model, IN_FLIGHT, ENDED_WITHOUT } = require('./lib/model');
 const present = require('./lib/present');
+const goalform = require('./lib/goalform');
 
 const LINKED = ['qbuddy.apply', 'qbuddy.dismiss', 'qbuddy.showMore'];
 const sessions = new Map();   // folder -> Session
@@ -27,6 +28,17 @@ let pending = null;
 let focus = null;             // the part of the panel to show: 'jobs', or null
 let lensesChanged = null;
 let ending = false;           // whether VS Code is shutting QBuddy down: its output and underlines are gone
+let goalStatus;               // the goal's button in the status bar
+let panelTab = 'findings';    // the panel's tab: findings, goal, or cards (Cards & hardware)
+// The goal form: the folder it is for, 'goal' or 'setup' (a folder with no qbuddy.toml), what `qbuddy goal` printed,
+// why it could not be read, whether the developer has changed anything in it, and whether it is in the panel now (it
+// is then told what changes, not made again, so that what is typed stays).
+const goalView = { folder: null, mode: 'goal', described: null, why: null, dirty: false, shown: false, liveSaid: null };
+const cardsInfo = { model: null, hardware: null };  // what `qbuddy model` and `qbuddy hardware` printed
+const candidates = new Map(); // folder with no qbuddy.toml -> what `qbuddy goal` found: Qiskit programs to set up for
+const looked = new Set();     // the folders looked in for Qiskit programs
+let remembered = null;        // the workspace's memento: the folders the developer said "Not now" for
+const notNowHere = new Set();
 const SEND = 'Send to IBM';
 const UNDO = 'Undo';
 const DONT = "Don't send";
@@ -127,6 +139,10 @@ class Session {
   // the watch did not take, and the day's limit.
   tell(event) {
     if (!event || typeof event !== 'object') return;
+    if (event.event === 'goal' && this.folder === goalView.folder && panelTab === 'goal' && goalView.mode === 'goal' &&
+        !goalView.dirty) {
+      loadGoal();   // the file changed: the form shows it as it is now, unless the developer is changing it
+    }
     if (event.event === 'job' && typeof event.job === 'string') {
       this.tellJob(event);
     } else if (event.event === 'command' && event.taken === false) {
@@ -303,6 +319,7 @@ function spendOf() {
 }
 
 function showStatus(found, written, writing) {
+  showGoalStatus();
   if (!sessions.size) {
     status.hide();
     return;
@@ -339,6 +356,33 @@ function showStatus(found, written, writing) {
     status.tooltip += `\nQPU time in 28 days: ${window.used_s} of the ${window.ceiling_s} s you allow QBuddy used`;
   }
   status.show();
+}
+
+// The goal's button: the goal of the folder worked in, its problem, or the offer to set QBuddy up.
+function showGoalStatus() {
+  const folder = defaultGoalFolder();
+  const session = folder && sessions.get(folder);
+  const broken = [...sessions.values()].find((s) => s.model.goalProblems.length);
+  goalStatus.backgroundColor = undefined;
+  if (broken) {
+    goalStatus.text = '$(warning) QBuddy goal';
+    goalStatus.tooltip = `The goal of ${path.basename(broken.folder)} has a problem: ${broken.model.goalProblems.join('; ')}. ` +
+      'Nothing is read until it is fixed. Click to fix it.';
+    if (vscode.ThemeColor) goalStatus.backgroundColor = new vscode.ThemeColor('statusBarItem.warningBackground');
+  } else if (session && session.model.goal) {
+    const goal = session.model.goal;
+    goalStatus.text = `$(target) ${goal.device}` + (typeof goal.accuracy === 'number' ? ` · within ${goal.accuracy}` : '') +
+      (goal.want ? ` · ${goal.want}` : '');
+    goalStatus.tooltip = `QBuddy's goal for ${path.basename(folder)}. Click to change it.`;
+  } else if (!sessions.size && candidates.size) {
+    goalStatus.text = '$(target) Set up QBuddy';
+    goalStatus.tooltip = `QBuddy found Qiskit programs in ${[...candidates.keys()].map((f) => path.basename(f)).join(', ')}. ` +
+      'Click to set it up.';
+  } else {
+    goalStatus.hide();
+    return;
+  }
+  goalStatus.show();
 }
 
 function link(command, session, card) {
@@ -410,19 +454,186 @@ function jobsShown() {
 
 function renderPanel() {
   if (!panel) return;
+  if (panelTab === 'goal' && goalView.shown) {
+    const live = liveFor(goalView.folder);
+    const said = JSON.stringify(live);
+    if (said !== goalView.liveSaid && panel.webview.postMessage) panel.webview.postMessage({ type: 'live', live });
+    goalView.liveSaid = said;
+    return;
+  }
   const nonce = crypto.randomBytes(16).toString('base64');
   panel.webview.html = present.panelHtml(allItems(), chosen, spendOf(), nonce, panel.webview.cspSource, jobsShown(),
-    focus);
+    focus, partsNow());
+  goalView.shown = panelTab === 'goal' && Boolean(goalView.described);
+  goalView.liveSaid = goalView.shown ? JSON.stringify(liveFor(goalView.folder)) : null;
   focus = null;
 }
 
-function showPanel(item, part = null) {
+// What the goal form is told by the folder's watch: the devices and their queues, and each program's device.
+function liveFor(folder) {
+  const session = folder && sessions.get(folder);
+  return session ? session.model.live() : { hardware: false, devices: null, leastBusy: null, programs: [] };
+}
+
+// The tabs' parts: the goal's problems above the findings, the goal form, and Cards & hardware.
+function partsNow() {
+  const several = sessions.size > 1;
+  const problems = [];
+  for (const session of sessions.values()) {
+    for (const p of session.model.goalProblems) problems.push(several ? `${path.basename(session.folder)}: ${p}` : p);
+  }
+  return { tab: panelTab, problems, goal: goalPart(),
+    cards: { spend: spendOf(), model: cardsInfo.model, hardware: hardwareInfo() } };
+}
+
+function goalPart() {
+  const folder = goalView.folder;
+  const setup = goalView.mode === 'setup';
+  const name = present.escapeHtml(folder ? path.basename(folder) : '');
+  const head = setup
+    ? `<div class="qb-goal-head"><h2>Set up QBuddy · 4 questions</h2><p class="quiet">What QBuddy should look for in ${name}</p></div>`
+    : `<div class="qb-goal-head"><h2>Goal${sessions.size > 1 ? ` · ${name}` : ''}</h2><p class="quiet">What QBuddy reads ` +
+      'your programs for. Saved in qbuddy.toml.</p></div>';
+  const all = [...new Set([...sessions.keys(), ...candidates.keys()])];
+  const pick = all.length > 1 ? `<select data-choose="goalFolder" aria-label="The folder">${all.map((f) =>
+    `<option value="${present.escapeHtml(f)}"${f === folder ? ' selected' : ''}>${present.escapeHtml(path.basename(f))}` +
+    `${sessions.has(f) ? '' : ' (not set up)'}</option>`).join('')}</select>` : '';
+  let body;
+  if (!folder) {
+    body = '<p class="quiet">No folder of this workspace has a qbuddy.toml, and none has a Qiskit program QBuddy could ' +
+      'be set up for.</p>';
+  } else if (goalView.why) {
+    body = `<p class="qb-warn">${present.escapeHtml(goalView.why)}</p>`;
+  } else if (!goalView.described) {
+    body = '<p class="quiet">Reading qbuddy.toml…</p>';
+  } else {
+    body = goalform.formHtml(goalView.described, liveFor(folder), goalView.mode, true);
+  }
+  return { html: `<section class="qb-tab">${head}${pick}${body}</section>`,
+    data: goalView.described && !goalView.why ? { described: goalView.described, live: liveFor(folder), mode: goalView.mode } : null };
+}
+
+function hardwareInfo() {
+  const on = Boolean(vscode.workspace.getConfiguration('qbuddy').get('hardware'));
+  const window = [...sessions.values()].map((s) => s.model.window).find(Boolean);
+  if (window && typeof window.ceiling_s === 'number') {
+    return { on, ceiling_s: window.ceiling_s, used_s: window.used_s, reserved_s: window.reserved_s };
+  }
+  return Object.assign({ on }, cardsInfo.hardware || {});
+}
+
+// The folder the goal form is for: the one worked in, else the first QBuddy watches, else one to set up.
+function defaultGoalFolder() {
+  const editor = vscode.window.activeTextEditor;
+  const active = editor && editor.document && editor.document.uri && editor.document.uri.fsPath;
+  const all = [...sessions.keys(), ...candidates.keys()];
+  return (active && all.find((f) => active === f || active.startsWith(f + path.sep))) || all[0] || null;
+}
+
+// Opens the goal form for FOLDER: the goal as qbuddy.toml says it, or the setup of a folder that has none. With
+// hardware on, the watch lists the devices again, so that their queues are of now, and ranks them for the goal's
+// programs (decision 0026).
+function openGoal(folder, mode) {
+  folder = folder || defaultGoalFolder();
+  Object.assign(goalView, { folder, mode: mode || (folder && !sessions.has(folder) && candidates.has(folder) ? 'setup' : 'goal'),
+    described: null, why: null, dirty: false, shown: false });
+  const session = folder && sessions.get(folder);
+  if (session && session.model.hardware) {
+    session.send({ command: 'devices' });
+    session.send({ command: 'rank' });
+  }
+  showPanel(null, null, 'goal');
+  loadGoal();
+}
+
+function loadGoal() {
+  const folder = goalView.folder;
+  if (!folder) return;
+  qbuddyRun(['goal', folder]).then((done) => {
+    if (goalView.folder !== folder) return;
+    let said = null;
+    try { said = JSON.parse(done.stdout); } catch (error) { /* said below */ }
+    goalView.described = said && typeof said === 'object' ? said : null;
+    goalView.why = goalView.described ? null : `QBuddy could not read the goal of ${folder}: ` +
+      `${(done.stderr || done.error || '').trim().replace(/^qbuddy: /, '') || 'qbuddy goal printed nothing'}`;
+    goalView.dirty = false;
+    goalView.shown = false;
+    schedule();
+  });
+}
+
+// The developer saves the form: `qbuddy goal --set` writes the changes, or says why not. Setting a folder up
+// starts its watch.
+async function saveGoal(changes, digest, setup) {
+  const folder = goalView.folder;
+  if (!folder) return;
+  const file = path.join(folder, 'qbuddy.toml');
+  if (vscode.workspace.textDocuments.some((d) => d.uri.scheme === 'file' && d.uri.fsPath === file && d.isDirty)) {
+    vscode.window.showWarningMessage('QBuddy: qbuddy.toml has changes that are not saved in its editor. Save or ' +
+      'revert them, then save the goal again.');
+    return;
+  }
+  const done = await qbuddyRun(['goal', folder, '--set', JSON.stringify(changes), '--digest', digest]);
+  let said = null;
+  try { said = JSON.parse(done.stdout); } catch (error) { /* said below */ }
+  if (!said || said.written === false) {
+    const why = said ? said.why : (done.stderr || done.error || 'qbuddy goal printed nothing').trim().replace(/^qbuddy: /, '');
+    vscode.window.showWarningMessage(`QBuddy did not save the goal: ${why}`);
+    if (/since the form read it|is gone|was made/.test(why)) loadGoal();
+    return;
+  }
+  const n = said.goal ? said.goal.run.length : 0;
+  goalView.described = said;
+  goalView.dirty = false;
+  goalView.shown = false;
+  if (setup) {
+    candidates.delete(folder);
+    goalView.mode = 'goal';
+    vscode.window.showInformationMessage(`QBuddy is set up for ${path.basename(folder)}: it reads ` +
+      `${n} program file${n === 1 ? '' : 's'} on every save. Change the goal from its button in the status bar.`);
+    startAll();
+  } else if (said.changed && said.changed.length) {
+    vscode.window.setStatusBarMessage(`QBuddy: saved qbuddy.toml; reading ${n} program file${n === 1 ? '' : 's'} ` +
+      'again under the new goal', 6000);
+  }
+  schedule();
+}
+
+// What `qbuddy model` and `qbuddy hardware` print, for the Cards & hardware tab: who writes the cards and whether
+// their key is kept, and the ceiling of QPU time. The IBM instance is not shown.
+function loadCardsInfo() {
+  Promise.all([qbuddyRun(['model']), qbuddyRun(['hardware'])]).then(([model, hardware]) => {
+    try {
+      const m = JSON.parse(model.stdout);
+      cardsInfo.model = { provider: m.provider, model: m.model, provider_name: m.provider_name, key_kept: m.key_kept };
+    } catch (error) { cardsInfo.model = null; }
+    try {
+      const h = JSON.parse(hardware.stdout);
+      cardsInfo.hardware = { ceiling_s: h.window_ceiling_seconds, used_s: h.used_s, reserved_s: h.reserved_s };
+    } catch (error) { cardsInfo.hardware = null; }
+    if (panelTab === 'cards') schedule();
+  });
+}
+
+function toggleHardware() {
+  const config = vscode.workspace.getConfiguration('qbuddy');
+  const where = config.inspect ? config.inspect('hardware') : null;
+  const targets = vscode.ConfigurationTarget || { Global: 1, Workspace: 2, WorkspaceFolder: 3 };
+  const target = where && where.workspaceFolderValue !== undefined ? targets.WorkspaceFolder
+    : where && where.workspaceValue !== undefined ? targets.Workspace : targets.Global;
+  Promise.resolve(config.update('hardware', !config.get('hardware'), target)).then(() => schedule());
+}
+
+function showPanel(item, part = null, tab = null) {
   if (item) chosen = item;
+  if (tab) panelTab = tab;
+  else if (item || part === 'jobs') panelTab = 'findings';
+  if (panelTab !== 'goal') goalView.shown = false;
   focus = part;
   if (!panel) {
     panel = vscode.window.createWebviewPanel('qbuddy.cards', 'QBuddy', { viewColumn: vscode.ViewColumn.Beside,
       preserveFocus: true }, { enableScripts: true, localResourceRoots: [] });
-    panel.onDidDispose(() => { panel = null; });
+    panel.onDidDispose(() => { panel = null; goalView.shown = false; });
     panel.webview.onDidReceiveMessage((message) => onPanelMessage(message));
   } else {
     panel.reveal(vscode.ViewColumn.Beside, true);
@@ -442,7 +653,39 @@ function sessionOfJob(job) {
 
 function onPanelMessage(message) {
   if (!message || typeof message.do !== 'string') return;
-  if (message.do === 'choose' && typeof message.item === 'string') {
+  if (message.do === 'tab' && ['findings', 'goal', 'cards'].includes(message.tab)) {
+    if (message.tab === panelTab) return;
+    if (message.tab === 'goal') return openGoal(goalView.folder, null);
+    panelTab = message.tab;
+    goalView.shown = false;
+    if (message.tab === 'cards') loadCardsInfo();
+    renderPanel();
+  } else if (message.do === 'goalFolder' && typeof message.value === 'string') {
+    openGoal(message.value, null);
+  } else if (message.do === 'goalDirty') {
+    goalView.dirty = Boolean(message.dirty);
+  } else if (message.do === 'saveGoal' && message.changes && typeof message.changes === 'object' &&
+             typeof message.digest === 'string') {
+    saveGoal(message.changes, message.digest, message.mode === 'setup');
+  } else if (message.do === 'cancelGoal') {
+    if (goalView.mode === 'setup') {
+      notNow(goalView.folder);
+      panelTab = 'findings';
+    }
+    goalView.shown = false;   // made again from the file: what was typed is gone
+    goalView.dirty = false;
+    renderPanel();
+  } else if (message.do === 'rankDevices' && goalView.folder) {
+    const session = sessions.get(goalView.folder);
+    if (session && session.model.hardware) session.send({ command: 'rank' });
+  } else if (message.do === 'openGoalFile' && goalView.folder) {
+    vscode.window.showTextDocument(vscode.Uri.file(path.join(goalView.folder, 'qbuddy.toml')));
+  } else if (message.do === 'limit' && typeof message.value === 'string') {
+    if (message.value === 'other') setDailyLimit();
+    else if (/^\d+$/.test(message.value)) applyLimit(message.value);
+  } else if (message.do === 'hardware') {
+    toggleHardware();
+  } else if (message.do === 'choose' && typeof message.item === 'string') {
     chosen = message.item;
     renderPanel();
   } else if ((message.do === 'apply' || message.do === 'dismiss') && typeof message.card === 'string') {
@@ -579,6 +822,14 @@ function qbuddyOut(args) {
   });
 }
 
+// What qbuddy ARGS printed, failed or not: {stdout, stderr, error}.
+function qbuddyRun(args) {
+  return new Promise((resolve) => {
+    childProcess.execFile(qbuddyCommand(), args, { env: qbuddyEnv(), timeout: 30000, maxBuffer: 32 << 20 },
+      (error, stdout, stderr) => resolve({ stdout: stdout || '', stderr: stderr || '', error: error ? error.message : null }));
+  });
+}
+
 function jsonLines(text) {
   const found = [];
   for (const line of String(text || '').split('\n')) {
@@ -616,11 +867,67 @@ function folders() {
 function startAll() {
   for (const folder of folders()) {
     if (sessions.has(folder)) continue;
+    candidates.delete(folder);
     const session = new Session(folder);
     sessions.set(folder, session);
     session.start();
   }
+  lookForPrograms();
   schedule();
+}
+
+function notNow(folder) {
+  if (!folder) return;
+  notNowHere.add(folder);
+  if (remembered) remembered.update('qbuddy.notNow', [...new Set([...(remembered.get('qbuddy.notNow') || []), folder])]);
+}
+
+function saidNotNow(folder) {
+  return notNowHere.has(folder) || Boolean(remembered && (remembered.get('qbuddy.notNow') || []).includes(folder));
+}
+
+// Each folder of the workspace with no qbuddy.toml is looked in once, without running anything: if it has Qiskit
+// programs, QBuddy offers to set itself up there, unless the developer said "Not now" for it.
+function lookForPrograms() {
+  for (const folder of (vscode.workspace.workspaceFolders || []).map((f) => f.uri.fsPath)) {
+    if (looked.has(folder) || fs.existsSync(path.join(folder, 'qbuddy.toml'))) continue;
+    looked.add(folder);
+    qbuddyRun(['goal', folder]).then((done) => {
+      let said = null;
+      try { said = JSON.parse(done.stdout); } catch (error) { return; }
+      if (!said || said.exists || !Array.isArray(said.files) || sessions.has(folder)) return;
+      const programs = said.files.filter((f) => f.qiskit && f.primitive);
+      if (!programs.length) return;
+      candidates.set(folder, said);
+      schedule();
+      if (saidNotNow(folder)) return;
+      vscode.window.showInformationMessage(`QBuddy found ${programs.length} Qiskit program${programs.length === 1 ? '' : 's'} ` +
+        `in ${path.basename(folder)}. Set it up to read them on every save?`, 'Set up QBuddy', 'Not now')
+        .then((chosen) => {
+          if (chosen === 'Set up QBuddy') openGoal(folder, 'setup');
+          else if (chosen === 'Not now') notNow(folder);
+        });
+    });
+  }
+}
+
+// QBuddy: Set up this folder. A folder with no qbuddy.toml, chosen if there are several, is looked in and set up.
+async function setUp() {
+  const bare = (vscode.workspace.workspaceFolders || []).map((f) => f.uri.fsPath)
+    .filter((f) => !fs.existsSync(path.join(f, 'qbuddy.toml')));
+  if (!bare.length) {
+    vscode.window.showInformationMessage('QBuddy is set up for every folder of this workspace: each has a qbuddy.toml. ' +
+      'Change a goal from its button in the status bar.');
+    return;
+  }
+  const folder = bare.length === 1 ? bare[0] : ((await vscode.window.showQuickPick(bare.map((f) => ({ label: path.basename(f),
+    description: f, folder: f })), { placeHolder: 'The folder to set QBuddy up for' })) || {}).folder;
+  if (!folder) return;
+  if (!candidates.has(folder)) {
+    const done = await qbuddyRun(['goal', folder]);
+    try { candidates.set(folder, JSON.parse(done.stdout)); } catch (error) { /* the form says it could not read it */ }
+  }
+  openGoal(folder, 'setup');
 }
 
 async function stopAll() {
@@ -646,14 +953,19 @@ function setDailyLimit() {
     placeHolder: '1.00', validateInput: (v) => (/^\d+(\.\d{1,2})?$/.test(v.trim()) && Number(v) <= 100 ? null :
       'A number of dollars from 0 to 100, such as 1.00') }).then((value) => {
     if (value === undefined) return;
-    childProcess.execFile(qbuddyCommand(), ['cards', '--daily-usd', value.trim()], (error, stdout, stderr) => {
-      if (error) {
-        vscode.window.showErrorMessage(`QBuddy: the limit was not set: ${stderr || error.message}`);
-        return;
-      }
-      vscode.window.showInformationMessage(`QBuddy: ${limitSaid(stdout)} QBuddy starts again to use it.`);
-      stopAll().then(startAll);
-    });
+    applyLimit(value.trim());
+  });
+}
+
+// Sets the daily limit with `qbuddy cards --daily-usd`, and starts every watch again to use it.
+function applyLimit(value) {
+  childProcess.execFile(qbuddyCommand(), ['cards', '--daily-usd', value], (error, stdout, stderr) => {
+    if (error) {
+      vscode.window.showErrorMessage(`QBuddy: the limit was not set: ${stderr || error.message}`);
+      return;
+    }
+    vscode.window.showInformationMessage(`QBuddy: ${limitSaid(stdout)} QBuddy starts again to use it.`);
+    stopAll().then(startAll);
   });
 }
 
@@ -663,7 +975,10 @@ function activate(context) {
   diagnostics = vscode.languages.createDiagnosticCollection('qbuddy');
   status = vscode.window.createStatusBarItem(vscode.StatusBarAlignment.Right, 100);
   status.command = 'qbuddy.showPanel';
-  context.subscriptions.push(output, diagnostics, status);
+  goalStatus = vscode.window.createStatusBarItem(vscode.StatusBarAlignment.Right, 101);
+  goalStatus.command = 'qbuddy.editGoal';
+  remembered = context.workspaceState || null;
+  context.subscriptions.push(output, diagnostics, status, goalStatus);
   const selector = [{ scheme: 'file', language: 'python' }, { scheme: 'vscode-notebook-cell', language: 'python' }];
   lensesChanged = new vscode.EventEmitter();
   context.subscriptions.push(lensesChanged,
@@ -689,6 +1004,9 @@ function activate(context) {
     vscode.commands.registerCommand('qbuddy.restart', () => stopAll().then(startAll)),
     vscode.commands.registerCommand('qbuddy.stop', () => stopAll()),
     vscode.commands.registerCommand('qbuddy.setDailyLimit', setDailyLimit),
+    vscode.commands.registerCommand('qbuddy.editGoal', () => openGoal(null, null)),
+    vscode.commands.registerCommand('qbuddy.setUp', () => setUp()),
+    vscode.commands.registerCommand('qbuddy.cardsAndHardware', () => { loadCardsInfo(); showPanel(null, null, 'cards'); }),
     vscode.workspace.onDidChangeWorkspaceFolders(() => startAll()),
     vscode.env.onDidChangeTelemetryEnabled(() => stopAll().then(startAll)),
     vscode.workspace.onDidChangeConfiguration((change) => {

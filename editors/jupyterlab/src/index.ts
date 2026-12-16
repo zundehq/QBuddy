@@ -26,6 +26,7 @@ import { served, spanIn } from './marks';
 declare function require(name: string): any;
 const { Model, IN_FLIGHT, ENDED_WITHOUT } = require('../../vscode/lib/model');
 const present = require('../../vscode/lib/present');
+const goalform = require('../../vscode/lib/goalform');
 
 const PLUGIN = 'qbuddy-jupyterlab:plugin';
 const PANEL = 'qbuddy-panel';
@@ -487,6 +488,13 @@ function refresh(): void {
       }
     });
   }
+  if (goalOpen) {
+    const live = JSON.stringify(goalOpen.session.model.live());
+    if (live !== goalOpen.live) {
+      goalOpen.live = live;
+      goalOpen.form.setLive(goalOpen.session.model.live());
+    }
+  }
   panel.render();
 }
 
@@ -645,6 +653,96 @@ function tellJob(session: Session, event: any): void {
   }
 }
 
+// ------------------------------------------------------------------ the goal
+
+// The goal form open now: the project's session, the form, and what it was last told of the devices.
+let goalOpen: { session: Session; form: any; live: string } | null = null;
+
+// The goal form, in a dialog: qbuddy.toml as `qbuddy goal` reads it, through the Jupyter server; saved by
+// `qbuddy goal --set`, which writes only the lines that change, if the file is as the form read it. With hardware
+// on, the watch lists the devices again as it opens, so that their queues are of now, and ranks them for the goal's
+// programs (decision 0026).
+async function editGoal(session: Session): Promise<void> {
+  if (goalOpen) return;
+  const read = await call('GET', `goal?project=${encodeURIComponent(session.project)}`);
+  if (read.status !== 200) {
+    notify('warning', `QBuddy could not read the goal: ${read.said.why || `the server answered ${read.status}`}`);
+    return;
+  }
+  const described = read.said;
+  if (session.model.hardware) {
+    say(session, { command: 'devices' });
+    say(session, { command: 'rank' });
+  }
+  const body = new Widget();
+  body.addClass('qbuddy-goal-form');
+  body.node.innerHTML = goalform.formHtml(described, session.model.live(), 'goal', false) +
+    '<p class="qb-hint">Saved in qbuddy.toml. Your comments are kept.</p>';
+  const fix = (described.problems || []).length > 0;
+  const open = Dialog.createButton({ label: 'Open qbuddy.toml', displayType: 'default', accept: false });
+  const dialog = new Dialog({
+    title: `QBuddy's goal for ${session.project || 'this folder'}/`, body,
+    buttons: [open, Dialog.cancelButton(), Dialog.okButton({ label: fix ? 'Save and fix' : 'Save' })]
+  });
+  let latest: any = null;
+  const allow = () => {
+    const accept = dialog.node.querySelector('.jp-mod-accept') as HTMLButtonElement | null;
+    if (accept) accept.disabled = !(latest && latest.ok);
+  };
+  const post = (message: any) => {
+    if (message && message.do === 'rankDevices' && session.model.hardware) say(session, { command: 'rank' });
+  };
+  const form = goalform.wire(body.node, { described, live: session.model.live(), mode: 'goal', post,
+    onChange: (state: any) => { latest = state; allow(); } });
+  goalOpen = { session, form, live: JSON.stringify(session.model.live()) };
+  let chosen: any;
+  try {
+    const closed = dialog.launch();
+    allow();
+    chosen = await closed;
+  } finally {
+    goalOpen = null;
+  }
+  const file = session.project ? `${session.project}/qbuddy.toml` : 'qbuddy.toml';
+  if (chosen.button.label === 'Open qbuddy.toml') {
+    documents.openOrReveal(file);
+    return;
+  }
+  if (!chosen.button.accept || !latest || !latest.ok) return;
+  const open_ = await unsaved(session, 'qbuddy.toml');
+  if (open_) {
+    await showDialog({ title: 'Save first', body: `${open_} has changes that are not saved. Save or revert them, then ` +
+      'save the goal again.', buttons: [Dialog.okButton()] });
+    return;
+  }
+  const wrote = await call('POST', 'goal', { project: session.project, changes: latest.changes,
+    digest: described.digest || 'none' });
+  if (wrote.status === 200) {
+    const n = wrote.said.goal ? wrote.said.goal.run.length : 0;
+    notify('success', `QBuddy: saved qbuddy.toml; reading ${n} program file${n === 1 ? '' : 's'} again under the new goal.`,
+      { autoClose: 5000 });
+  } else {
+    notify('warning', `QBuddy did not save the goal: ${wrote.said.why || `the server answered ${wrote.status}`}`);
+  }
+}
+
+// The goal of each project, above its findings: what it is, with a button to change it; or why it is not taken.
+function goalHtml(session: Session): string {
+  const model = session.model;
+  const project = present.escapeHtml(session.project);
+  const button = (label: string) => `<button type="button" data-do="goal" data-project="${project}">${label}</button>`;
+  if (model.goalProblems.length) {
+    return `<div class="qb-banner"><strong>The goal has a problem.</strong> Nothing is read until it is fixed.` +
+      `<ul>${model.goalProblems.map((p: string) => `<li>${present.escapeHtml(p)}</li>`).join('')}</ul>` +
+      `${button('Fix the goal')}</div>`;
+  }
+  const goal = model.goal;
+  if (!goal) return '';
+  const said = [goal.device, typeof goal.accuracy === 'number' ? `within ${goal.accuracy}` : null, goal.want]
+    .filter(Boolean).join(' · ');
+  return `<div class="qbuddy-goal"><span>${present.escapeHtml(said)}</span>${button('Edit goal')}</div>`;
+}
+
 // ------------------------------------------------------------------ the panel
 
 function statusHtml(): string {
@@ -664,7 +762,7 @@ function statusHtml(): string {
     const jobs = model.jobList().filter((j: any) => IN_FLIGHT.has(j.standing));
     if (jobs.length) flying = ` · ${jobs.length} job${jobs.length === 1 ? '' : 's'} at IBM`;
     rows.push(`<li class="${model.state === 'failed' ? 'error' : ''}"><span class="name">${name}</span> ` +
-      `${present.escapeHtml(state)}${present.escapeHtml(flying)}</li>`);
+      `${present.escapeHtml(state)}${present.escapeHtml(flying)}${goalHtml(session)}</li>`);
   }
   return `<ul class="watches">${rows.join('')}</ul>`;
 }
@@ -809,6 +907,9 @@ class QBuddyPanel extends Widget {
       this.render();
     } else if (data.do === 'reveal' && data.item) {
       reveal(data.item);
+    } else if (data.do === 'goal' && data.project !== undefined) {
+      const session = sessions.get(data.project);
+      if (session) editGoal(session);
     }
   }
 }
@@ -923,6 +1024,12 @@ const plugin: JupyterFrontEndPlugin<void> = {
       ['qbuddy:show-jobs', 'QBuddy: Show the jobs and their results', () => showPanel(null, 'jobs')],
       ['qbuddy:undo-edit', 'QBuddy: Undo an edit QBuddy wrote…', () => undoEdit()],
       ['qbuddy:set-daily-limit', 'QBuddy: Set the daily limit for cards…', () => setDailyLimit()],
+      ['qbuddy:edit-goal', 'QBuddy: Change the goal…', () => {
+        const session = sessions.values().next().value;
+        if (session) editGoal(session);
+        else notify('info', 'QBuddy watches a project when a notebook or file of it is open: a folder with qbuddy.toml.',
+          { autoClose: 6000 });
+      }],
       ['qbuddy:restart', 'QBuddy: Restart', () => restartAll()],
       ['qbuddy:stop', 'QBuddy: Stop', () => stopAll()]
     ];

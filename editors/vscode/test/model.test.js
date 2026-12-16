@@ -124,6 +124,19 @@ test('a correctness finding is an error', () => {
   assert.strictEqual(model.items()[0].severity, 'error');
 });
 
+test('the devices ranked for the goal\'s programs are kept as the watch last said them, with hardware on', () => {
+  const model = new Model();
+  model.take({ event: 'hardware' });
+  model.take({ event: 'ranking', state: 'asked', devices: ['ibm_fez'], fetching: ['ibm_fez'] });
+  assert.deepStrictEqual(model.live().ranking, { state: 'asked', devices: ['ibm_fez'], fetching: ['ibm_fez'] });
+  model.take({ event: 'ranking', state: 'ranked', best: 'ibm_fez', goal_device: 'ibm_fez', devices: [{ device: 'ibm_fez' }],
+    programs: [], says: 'Best for your programs: ibm_fez' });
+  assert.deepStrictEqual(model.live().ranking, { state: 'ranked', best: 'ibm_fez', close: [], goal_device: 'ibm_fez',
+    devices: [{ device: 'ibm_fez' }], programs: [], says: 'Best for your programs: ibm_fez' });
+  model.take({ event: 'ranking', state: 'failed', why: 'no device the instance offers is online' });
+  assert.deepStrictEqual(model.live().ranking, { state: 'failed', why: 'no device the instance offers is online' });
+});
+
 test('what is not an event of the watch\'s is passed over', () => {
   const model = new Model();
   for (const odd of [null, 'text', 7, { event: 'card' }, { event: 'reading', digest: 3 }, { event: 'unknown' }]) {

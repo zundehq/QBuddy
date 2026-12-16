@@ -27,6 +27,31 @@ file still holds the edit exactly; if you have changed the file since, it is lef
 Undone, the finding is back, and its card can be applied again. The card's text is the model's: it is shown escaped, and the only
 links in a hover or the panel are the extension's own.
 
+## The goal, from a form
+
+The panel's **Goal** tab is a form in front of `qbuddy.toml`: the device, how close is close enough (Rough 0.1,
+Good 0.05, Strict 0.01, or any number), the budget, the deadline, whether you want to learn the techniques or have
+them applied, and the files to read. Before you save, it says what saving does: each line it writes, and what QBuddy
+then reads again. Saving writes only the lines of the settings you changed, so your comments stay, and writes nothing
+if you changed the file since the form read it.
+The goal's button in the status bar shows the goal, `ibm_fez · within 0.05 · learn`, and opens the form; so does
+**QBuddy: Change the goal**. With **QBuddy: Hardware** on, the form lists the devices your IBM instance offers, with
+the jobs waiting at each and the least busy named, and ranks them for your programs: each program compiled by QBuddy
+the same way for each device, under the figures IBM reports for it now, and judged by the chance it runs with no
+error at all. The best is named, with a button to choose it, beside the share of runs with no error on each device
+and on yours as your code compiles them; it is a prediction, not a measurement, and costs nothing. The form warns you when
+the device you choose is not the one your code compiles for: the code must change too.
+
+**A goal with a problem,** such as a misspelt setting, is shown above the findings, with what is wrong and where; the
+form mends it in its line.
+
+**A folder with no `qbuddy.toml`:** if its files use Qiskit's Sampler or Estimator, QBuddy offers once to set itself
+up, in four questions, and shows the file it will make. **QBuddy: Set up this folder** does it at any time.
+
+**Cards & hardware,** the third tab, sets the daily limit on cards, says who writes them and whether their key is kept,
+turns **QBuddy: Hardware** on or off, and shows the QPU time used of the ceiling you set. Keys are never typed there:
+`qbuddy key model` and `qbuddy key ibm`, in a terminal.
+
 ## Jobs on IBM's hardware
 
 With **QBuddy: Hardware** (`qbuddy.hardware`) on, the watch runs with `--hardware`, and each program your code makes
@@ -73,7 +98,8 @@ with its own sandbox. [Getting started](../../docs/getting-started.md) installs 
 
     code --install-extension qbuddy.qbuddy
 
-It then starts in any folder with a `qbuddy.toml` that you trust. QBuddy runs the folder's programs, in its
+It then starts in any folder with a `qbuddy.toml` that you trust, and offers to set itself up in one with Qiskit
+programs and no `qbuddy.toml`. QBuddy runs the folder's programs, in its
 sandbox, to find the circuits they make, so in VS Code's Restricted Mode it is off, and its settings are hidden with
 it: trust the folder from **Restricted Mode** in the status bar. If `qbuddy` is not on your `PATH`, set **QBuddy:
 Command** (`qbuddy.command`) to its full path, such as `~/qbuddy/bin/qbuddy`.

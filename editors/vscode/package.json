@@ -31,7 +31,9 @@
     "Other"
   ],
   "activationEvents": [
-    "workspaceContains:qbuddy.toml"
+    "workspaceContains:qbuddy.toml",
+    "onLanguage:python",
+    "onNotebook:jupyter-notebook"
   ],
   "main": "./extension.js",
   "capabilities": {
@@ -46,6 +48,9 @@
       { "command": "qbuddy.restart", "title": "QBuddy: Restart" },
       { "command": "qbuddy.stop", "title": "QBuddy: Stop" },
       { "command": "qbuddy.setDailyLimit", "title": "QBuddy: Set the daily limit on cards" },
+      { "command": "qbuddy.editGoal", "title": "QBuddy: Change the goal" },
+      { "command": "qbuddy.setUp", "title": "QBuddy: Set up this folder" },
+      { "command": "qbuddy.cardsAndHardware", "title": "QBuddy: Cards and hardware" },
       { "command": "qbuddy.apply", "title": "QBuddy: Apply the card's edit" },
       { "command": "qbuddy.dismiss", "title": "QBuddy: Dismiss the card" },
       { "command": "qbuddy.showMore", "title": "QBuddy: Show the whole card" },
@@ -85,6 +90,6 @@
     }
   },
   "scripts": {
-    "test": "node --test test/model.test.js test/present.test.js test/extension.test.js"
+    "test": "node --test test/model.test.js test/present.test.js test/goalform.test.js test/extension.test.js"
   }
 }

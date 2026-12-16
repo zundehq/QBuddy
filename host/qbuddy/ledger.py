@@ -221,7 +221,7 @@ class Ledger:
     @_one_at_a_time
     def keep_result(self, job, data):
         digest = hashlib.sha256(data).hexdigest()
-        path = os.path.join(self.results, digest)
+        path = state.stored(self.results, digest)
         if not os.path.exists(path):
             state.write_private(path, data)
         self.db.execute("UPDATE jobs SET result = ?, result_bytes = ?, fetched_at = ? WHERE job = ?",

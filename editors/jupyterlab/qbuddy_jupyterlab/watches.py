@@ -33,6 +33,7 @@ STOP_WAIT_S = 100            # a watch asked to stop is killed if it has not sto
 COMMAND_WAIT_S = 30          # `qbuddy jobs`, `qbuddy accuracy` and `qbuddy cards` must answer within this
 NAME = re.compile(r"^[A-Za-z0-9_.:-]{1,128}$")
 DOLLARS = re.compile(r"^\d{1,3}(\.\d{1,2})?$")
+GOAL_DIGEST = re.compile(r"^([0-9a-f]{64}|none)$")
 CARD_ANSWERS = ("yes", "no", "dismiss", "undo")
 JOB_ANSWERS = ("yes", "no")
 COMMAND_VARIABLE = "QBUDDY_COMMAND"
@@ -75,6 +76,8 @@ def line_for(said):
                     raise WatchError("not an answer QBuddy takes")
                 return json.dumps({"answer": word, key: name}) + "\n"
         raise WatchError("an answer names a card or a job")
+    if said.get("command") in ("devices", "rank") and set(said) == {"command"}:
+        return json.dumps({"command": said["command"]}) + "\n"
     if said.get("command") == "run":
         program = said.get("program")
         if not isinstance(program, str) or not NAME.match(program):
@@ -326,6 +329,37 @@ class Watches:
         accuracy, _ = self._qbuddy("accuracy", watch.folder)
         return {"jobs": None if jobs is None else json_lines(jobs),
                 "accuracy": None if accuracy is None else json_lines(accuracy)}
+
+    def goal(self, project):
+        """What `qbuddy goal FOLDER` prints for the goal form: qbuddy.toml as written, its problems, and the program
+        files of the project."""
+        watch = self.get(project)
+        if watch is None:
+            raise WatchError("QBuddy is not watching that project")
+        out, why = self._qbuddy("goal", watch.folder)
+        if out is None:
+            raise WatchError(f"the goal could not be read: {why}")
+        return json.loads(out)
+
+    def set_goal(self, project, changes, digest):
+        """Writes the goal form's CHANGES with `qbuddy goal FOLDER --set`, if qbuddy.toml is as the form read it
+        (DIGEST): (True, what the form shows now) or (False, {why, problems})."""
+        watch = self.get(project)
+        if watch is None:
+            raise WatchError("QBuddy is not watching that project")
+        if not isinstance(changes, dict) or not isinstance(digest, str) or not GOAL_DIGEST.match(digest):
+            raise WatchError("a goal is written as changes, with the digest of the file the form read")
+        try:
+            done = subprocess.run([self.command(), "goal", watch.folder, "--set", json.dumps(changes), "--digest", digest],
+                                  capture_output=True, text=True, timeout=COMMAND_WAIT_S,
+                                  env=dict(os.environ, QBUDDY_EDITOR="jupyterlab"))
+        except (OSError, subprocess.TimeoutExpired) as error:
+            raise WatchError(f"the goal was not written: {error}") from None
+        try:
+            said = json.loads(done.stdout)
+        except ValueError:
+            raise WatchError(f"the goal was not written: {(done.stderr or done.stdout).strip()}") from None
+        return done.returncode == 0 and said.get("written") is not False, said
 
     def set_limit(self, dollars):
         """Sets the most that cards may cost each day, with `qbuddy cards --daily-usd`, and stops every watch to start

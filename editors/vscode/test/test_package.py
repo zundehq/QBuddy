@@ -71,7 +71,7 @@ class ThePackage(unittest.TestCase):
     def test_it_holds_the_extension_its_icon_readme_and_licence_and_nothing_else(self):
         self.assertEqual(sorted(self.entries), sorted([
             "[Content_Types].xml", "extension.vsixmanifest", "extension/package.json", "extension/extension.js",
-            "extension/lib/model.js", "extension/lib/present.js", "extension/images/icon.png",
+            "extension/lib/model.js", "extension/lib/present.js", "extension/lib/goalform.js", "extension/images/icon.png",
             "extension/README.md", "extension/LICENSE.txt"]))
 
     def test_the_icon_is_a_png_of_at_least_128_pixels_and_the_manifest_names_it(self):

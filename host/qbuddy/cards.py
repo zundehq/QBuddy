@@ -681,13 +681,13 @@ class Cards:
         answered with a reply (a refused key, the provider unreachable or
         overloaded), so it cost nothing and said nothing."""
         if not self.asking:
-            before = self.record.card_for(finding["id"])
+            before = self.record.card_for(finding["id"], self.root)
             if before is not None:
                 self._again(before["id"], program)
             return None
         if self.most is not None and self.asked >= self.most:
             return None
-        before = self.record.card_for(finding["id"])
+        before = self.record.card_for(finding["id"], self.root)
         if before is not None and not self._unanswered(before):
             self._again(before["id"], program)
             return None
@@ -741,10 +741,16 @@ class Cards:
             self.events.put({"event": "card_limit", "spent_usd": round(spent, 4), "limit_usd": self.daily_usd,
                              "in_flight": self.in_flight})
 
+    def _ours(self, card):
+        """Whether CARD was asked for in this watch's project: an answer names a card, and only this project's are
+        answered here."""
+        kept = self.record.card(card)
+        return kept is not None and kept["project"] == self.root
+
     def dismiss(self, card):
         """The developer dismisses a card: it is not shown again, and an edit not yet answered is said no to."""
-        if self.record.card(card) is None:
-            return False, "no card of that name"
+        if not self._ours(card):
+            return False, "no card of that name in this project"
         if not self.record.dismiss_card(card):
             return False, "the card was dismissed before"
         proposal = self.record.proposal(card)
@@ -754,6 +760,8 @@ class Cards:
 
     def yes(self, card):
         """The developer says yes to a card's edit, or to one undone, again. Returns (True, None), or (False, why)."""
+        if not self._ours(card):
+            return False, "no card of that name in this project"
         proposal = self.record.proposal(card)
         if proposal is None:
             return False, "no proposal of that name"
@@ -775,11 +783,15 @@ class Cards:
 
     def no(self, card):
         """The developer says no to a card's edit."""
+        if not self._ours(card):
+            return False, "no card of that name in this project"
         return self.record.answer(card, False)
 
     def undo(self, card):
         """The developer asks for an edit QBuddy wrote to be undone: the file is put back, through zunde, as it was
         before the edit, only if it still holds the edit exactly. Returns (True, None), or (False, why)."""
+        if not self._ours(card):
+            return False, "no card of that name in this project"
         proposal = self.record.proposal(card)
         if proposal is None:
             return False, "no proposal of that name"

@@ -33,5 +33,13 @@
     "extension": true,
     "outputDir": "qbuddy_jupyterlab/labextension",
     "schemaDir": "schema"
+  },
+  "overrides": {
+    "@jupyterlab/builder": {
+      "glob": "^14.0.6"
+    },
+    "mermaid": {
+      "katex": "^0.18.2"
+    }
   }
 }

@@ -8,7 +8,7 @@ import re
 import subprocess
 import sys
 
-from . import REPOSITORY, accuracy, bridge, fake_ibm, ibm, image, openshell, state, telemetry, watch, zunde
+from . import REPOSITORY, accuracy, bridge, fake_ibm, goalfile, ibm, image, openshell, state, telemetry, watch, zunde
 from . import cards as carding
 from . import jobs as jobbing
 from . import ledger as ledgers
@@ -38,10 +38,26 @@ qbuddy watch PROJECT [--interval SECONDS] [--cpu CPUS] [--memory SIZE] [--cards 
     to IBM once, through zunde's gateway and the execution adapter; `look JOB`
     asks IBM about it. A job whose answer was lost is unsettled, and its whole
     ceiling held, until QBuddy learns from IBM whether it was made; the watch
-    asks by itself, and `settle JOB` asks at once. Each job uses QPU time
+    asks by itself, and `settle JOB` asks at once. `devices` lists again the
+    devices the instance offers, with the jobs waiting at each, at no cost,
+    at most every 30 s. `rank` ranks the online devices for the goal's
+    programs: each program compiled the same way for each device, and judged
+    under the figures IBM reports for it now, fetched at no cost, by the
+    chance it runs with no error at all. Each job uses QPU time
     from your own IBM plan; QBuddy itself charges nothing. Once a job is
     completed, its results are read in the sandbox, and what each item
     measured is put beside what QBuddy predicted for it when it was offered.
+qbuddy goal PROJECT [--set CHANGES --digest DIGEST]
+    What the project's qbuddy.toml says, as written, the goal QBuddy takes
+    from it, each problem with its line, and the program files in the
+    project, in one JSON line: what QBuddy's goal form shows. With --set,
+    writes CHANGES, a JSON object such as {"goal": {"accuracy": 0.05},
+    "build": {"run": ["bell.py"]}, "drop": ["goal.acuracy"]} (null takes a
+    setting away), changing only the lines of the settings that change, so
+    comments stay; the file is made if there is none. DIGEST is the digest
+    the form read, or none for no file: if the file has changed since,
+    nothing is written. Nothing is written either unless the result is a goal
+    QBuddy takes. A watch reads the goal again as soon as it is written.
 qbuddy cards [PROJECT]
     The cards in QBuddy's record, one JSON line each.
 qbuddy cards --daily-usd USD
@@ -118,6 +134,10 @@ def main(argv):
     watching.add_argument("--model")
     watching.add_argument("--no-cards", action="store_true")
     watching.add_argument("--hardware", action="store_true")
+    goaling = commands.add_parser("goal")
+    goaling.add_argument("project")
+    goaling.add_argument("--set", dest="changes")
+    goaling.add_argument("--digest")
     listing = commands.add_parser("cards")
     listing.add_argument("project", nargs="?")
     listing.add_argument("--daily-usd", type=float)
@@ -164,6 +184,8 @@ def main(argv):
             return watch.watch(arguments.project, arguments.interval, arguments.cpu, arguments.memory,
                                cards=arguments.cards, model=arguments.model, hardware=arguments.hardware,
                                no_cards=arguments.no_cards)
+        if arguments.command == "goal":
+            return _goal(parser, arguments)
         if arguments.command == "cards":
             record = Record()
             try:
@@ -246,6 +268,30 @@ def main(argv):
         print(f"qbuddy: {error}", file=sys.stderr)
         return 1
     return 2
+
+
+def _goal(parser, arguments):
+    """qbuddy goal: what the goal form shows; with --set, the form's changes written first."""
+    if not os.path.isdir(arguments.project):
+        parser.error(f"{arguments.project} is not a folder")
+    if (arguments.changes is None) != (arguments.digest is None):
+        parser.error("--set and --digest are given together: --digest none for a folder with no qbuddy.toml")
+    if arguments.changes is None:
+        print(json.dumps(goalfile.described(arguments.project)))
+        return 0
+    try:
+        changes = json.loads(arguments.changes)
+    except ValueError:
+        parser.error("--set is a JSON object, such as {\"goal\": {\"accuracy\": 0.05}}")
+    try:
+        said, changed = goalfile.write(arguments.project, changes, arguments.digest)
+    except goalfile.Refused as error:
+        print(json.dumps({"written": False, "why": str(error), "problems": error.problems}))
+        watch.tell(f"nothing was written: {error}")
+        return 1
+    print(json.dumps(said | {"written": bool(changed), "changed": changed}))
+    watch.tell(f"{said['file']}: " + (", ".join(changed) + " written" if changed else "nothing to change"))
+    return 0
 
 
 def _jobs(project):

@@ -37,6 +37,11 @@ class Model {
     this.spentHere = 0;          // what the cards ended in this watch cost, in US dollars
     this.counted = new Set();    // the cards whose cost is in spentHere
     this.goal = null;
+    this.goalFound = null;       // whether the project has a qbuddy.toml, as the watch last read it
+    this.goalProblems = [];      // why the goal is not taken, as the watch said it: nothing is read until it is fixed
+    this.devices = null;         // the devices the IBM instance offers, as the watch last listed them
+    this.leastBusy = null;       // the online one with the fewest jobs waiting, as the watch named it
+    this.ranking = null;         // the devices ranked for the goal's programs: asked, ranked or failed
     this.state = 'starting';     // starting, watching, stopped or failed
     this.why = null;
     this.hardware = null;        // the watch's `hardware` event: hardware is on, and the 28 days
@@ -127,6 +132,21 @@ class Model {
         return true;
       case 'goal':
         this.goal = event.goal || null;
+        this.goalFound = typeof event.found === 'boolean' ? event.found : null;
+        this.goalProblems = Array.isArray(event.problems) ? event.problems.filter((p) => typeof p === 'string') : [];
+        return true;
+      case 'ranking':
+        this.ranking = event.state === 'ranked'
+          ? { state: 'ranked', best: event.best || null, close: event.close || [], goal_device: event.goal_device || null,
+            devices: Array.isArray(event.devices) ? event.devices : [], programs: Array.isArray(event.programs) ? event.programs : [],
+            says: event.says || '' }
+          : event.state === 'asked' ? { state: 'asked', devices: event.devices || [], fetching: event.fetching || [] }
+            : { state: 'failed', why: event.why || '' };
+        break;
+      case 'devices':
+        if (!Array.isArray(event.devices)) return false;
+        this.devices = event.devices.filter((d) => d && typeof d.name === 'string');
+        this.leastBusy = typeof event.least_busy === 'string' ? event.least_busy : null;
         return true;
       case 'watching':
         this.state = 'watching';
@@ -248,6 +268,14 @@ class Model {
       : j.program === program.digest));
     return mine.find((j) => j.standing === 'offered') || mine.find((j) => IN_FLIGHT.has(j.standing)) ||
       mine.find((j) => Array.isArray(j.compared) && j.compared.length) || null;
+  }
+
+  // What the goal form is told by this watch: the devices with their queues when hardware is on, and the device
+  // each program is compiled for.
+  live() {
+    return { hardware: Boolean(this.hardware), devices: this.hardware ? this.devices : null, leastBusy: this.leastBusy,
+      ranking: this.hardware ? this.ranking : null,
+      programs: this.currentPrograms().filter((p) => p.device).map((p) => ({ entry: p.entry, device: p.device, digest: p.digest })) };
   }
 
   // Cards written and still shown.

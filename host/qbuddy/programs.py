@@ -34,6 +34,7 @@ import time
 
 from . import cards as carding
 from . import openshell, project
+from . import ranking as rankings
 from . import record as recording
 
 
@@ -66,6 +67,9 @@ class Programs:
         self.newest = {}          # entry -> digests of the programs its newest build made
         self.found = {}           # digest -> the findings of its analysis so far
         self.figures_now = {}     # device -> the digest of the figures IBM reported for it last, held by the builder
+        self.ranked = {}          # (digest, device or "as_built", figures) -> the builder's figure for the program
+        self.ranked_about = {}    # digest -> what the builder said of the program as it ranked it
+        self.ranking = None       # the ranking under way: {made, figures, dates, failed, listed, pending, said, began}
         self.upload = upload      # (digest, bytes) -> None: puts bytes in the sandbox's inbox; None sends them inline
 
     # -------------------------------------------------------------- asking
@@ -91,8 +95,13 @@ class Programs:
             self.builder.ask({"op": "build", "id": entry, "entry": entry, "device": self.goal.device,
                               "time_limit": self.goal.time_limit_seconds})
         elif item[0] == "hold":
-            _, digest, data = item
-            self._ask_carrying({"op": "hold", "id": digest, "sha256": digest}, data, item)
+            digest, data = item[1], item[2]
+            request = {"op": "hold", "id": digest, "sha256": digest}
+            pubs = item[3] if len(item) > 3 else None
+            if pubs is not None:
+                # The PUBs the program was made from, which an estimator is ranked by (decision 0026).
+                request |= {"pubs": base64.b64encode(pubs).decode(), "pubs_sha256": hashlib.sha256(pubs).hexdigest()}
+            self._ask_carrying(request, data, item)
             return
         elif item[0] == "results":
             _, job, digest, result, data = item
@@ -102,6 +111,10 @@ class Programs:
             _, device, figures, data, _ = item
             self._ask_carrying({"op": "figures", "id": figures, "sha256": figures, "device": device}, data, item)
             return
+        elif item[0] == "rank":
+            _, digest, devices = item
+            self.builder.ask({"op": "rank", "id": digest, "sha256": digest, "devices": devices,
+                              "device": self.meta.get(digest, {}).get("device")})
         elif item[0] == "predict":
             _, digest, figures, device, job = item
             self.builder.ask({"op": "predict", "id": job or digest, "sha256": digest, "figures": figures,
@@ -153,6 +166,100 @@ class Programs:
         program digest)], and they are the figures of when those jobs were sent."""
         self.waiting.append(("figures", device, figures, data, jobs))
         self._next()
+
+    def rank(self, devices, failed, listed):
+        """Has the builder rank every program the goal's files make now on DEVICES, {name: {figures, data,
+        last_update_date}}: their figures held first, then each program. FAILED: {name: why} of the devices whose
+        figures could not be had; LISTED: the devices as listed. A program figured before under the same figures is
+        not figured again. The `ranking` event is said once every program has been."""
+        made = [(entry, digest) for entry in (self.goal.run if self.goal else []) for digest in self.newest.get(entry, [])]
+        if not made or not devices:
+            why = ("the goal's files have made no program yet" if not made else "no device's figures could be had: " +
+                   "; ".join(f"{name}, {reason}" for name, reason in failed.items()))
+            self.emit({"event": "ranking", "state": "failed", "why": why})
+            return
+        figures = {name: about["figures"] for name, about in devices.items()}
+        self.ranking = {"made": made, "figures": figures, "failed": dict(failed), "listed": listed,
+                        "dates": {name: about.get("last_update_date") for name, about in devices.items()},
+                        "pending": set(), "said": {}, "began": time.monotonic()}
+        asked = list(self.waiting) + ([self.busy[0]] if self.busy is not None else [])
+        queued = {(item[1], name, digest) for item in asked if item[0] == "rank" for name, digest in item[2].items()}
+        held = False
+        for _, digest in dict.fromkeys(made):
+            missing = {name: f for name, f in figures.items()
+                       if (digest, name, f) not in self.ranked and (digest, name, f) not in queued}
+            if any((digest, name, f) in queued for name, f in figures.items()):
+                self.ranking["pending"].add(digest)
+            if not missing:
+                continue
+            try:
+                data = self.record.program_bytes(digest)
+            except (OSError, recording.RecordError) as error:
+                self.ranking["said"][digest] = {"failed": f"the program's bytes are not kept: {error}"}
+                continue
+            if not held:
+                # The figures again, each time: the builder keeps the last 16 it was sent, and these may be older.
+                for name, about in devices.items():
+                    self.waiting.append(("figures", name, about["figures"], about["data"], []))
+                held = True
+            try:
+                pubs = self.record.pubs_bytes(self.record.pubs_of(digest))
+            except (OSError, recording.RecordError):
+                pubs = None
+            self.ranking["pending"].add(digest)
+            self.waiting.append(("hold", digest, data, pubs))
+            self.waiting.append(("rank", digest, missing))
+        self._rank_done()
+        self._next()
+
+    def _ranked(self, said):
+        _, digest, devices = self.busy[0]
+        if "failed" in said:
+            self._rank_failed(digest, said["failed"])
+            return
+        self.ranked_about[digest] = {key: said.get(key) for key in ("identity", "role", "device", "items",
+                                                                     "ranked_items", "version")}
+        for name, figures in devices.items():
+            self.ranked[(digest, name, figures)] = said.get("devices", {}).get(name) or {"why": "not figured"}
+        built = said.get("as_built")
+        if built and built.get("device") in devices:
+            self.ranked[(digest, "as_built", devices[built["device"]])] = built
+        if self.ranking is not None:
+            self.ranking["pending"].discard(digest)
+            self._rank_done()
+
+    def _rank_failed(self, digest, why):
+        if self.ranking is not None and digest in self.ranking["pending"]:
+            self.ranking["said"][digest] = {"failed": why}
+            self.ranking["pending"].discard(digest)
+            self._rank_done()
+
+    def _rank_done(self):
+        """Says the ranking under way, once every program of it is figured or could not be."""
+        ranking = self.ranking
+        if ranking is None or ranking["pending"]:
+            return
+        self.ranking = None
+        figures = ranking["figures"]
+        programs = []
+        for entry, digest in ranking["made"]:
+            about = {"entry": entry, "digest": digest, "where": self.meta.get(digest, {}).get("where")}
+            said = ranking["said"].get(digest)
+            if said is None and digest not in self.ranked_about:
+                said = {"failed": "not figured"}
+            if said is None:
+                own = self.ranked_about[digest].get("device")
+                said = {**self.ranked_about[digest],
+                        "devices": {name: self.ranked.get((digest, name, f), {"why": "not figured"})
+                                    for name, f in figures.items()},
+                        "as_built": self.ranked.get((digest, "as_built", figures[own])) if own in figures else None}
+            programs.append(about | {"said": said})
+        summary = rankings.summary(programs, ranking["listed"],
+                                   {name: {"figures": f, "last_update_date": ranking["dates"].get(name)}
+                                    for name, f in figures.items()},
+                                   ranking["failed"], self.goal.device if self.goal else None)
+        self.emit({"event": "ranking", "state": "ranked", **summary, "level": "Qiskit's preset, level 2",
+                   "took_s": round(time.monotonic() - ranking["began"], 1)})
 
     def _predict(self, digest, figures, device, job=None):
         """Puts the program of DIGEST to be predicted under FIGURES: held in the builder first, from the store."""
@@ -245,6 +352,9 @@ class Programs:
         elif kind == "predicted":
             self._predicted(said)
             self.busy = None
+        elif kind == "ranked":
+            self._ranked(said)
+            self.busy = None
         elif kind == "refused":
             self.emit({"event": "refused", "by": "builder", **{k: v for k, v in said.items()
                                                                if k not in ("kind", "data")}})
@@ -253,16 +363,21 @@ class Programs:
                 self.on_results(self.busy[0][1], failed)
             elif self.busy is not None and self.busy[0][0] == "predict":
                 self.on_predicted(self.busy[0][4], failed)
+            elif self.busy is not None and self.busy[0][0] == "rank":
+                self._rank_failed(self.busy[0][1], failed["failed"])
             elif self.busy is not None and self.busy[0][0] in ("hold", "figures"):
                 # The program, or the figures, were not held: what waits on them is not asked for.
                 held = self.busy[0][0]
                 name = self.busy[0][1] if held == "hold" else self.busy[0][2]
                 dropped = [item for item in self.waiting if (item[0] == "results" and item[2] == name) or
-                           (item[0] == "predict" and item[1 if held == "hold" else 2] == name)]
+                           (item[0] == "predict" and item[1 if held == "hold" else 2] == name) or
+                           (item[0] == "rank" and (item[1] == name if held == "hold" else name in item[2].values()))]
                 self.waiting = collections.deque(item for item in self.waiting if item not in dropped)
                 for item in dropped:
                     if item[0] == "results":
                         self.on_results(item[1], failed)
+                    elif item[0] == "rank":
+                        self._rank_failed(item[1], failed["failed"])
                     else:
                         self.on_predicted(item[4], failed)
             self.busy = None

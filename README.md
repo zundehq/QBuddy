@@ -8,6 +8,44 @@ QBuddy runs on the zunde agent platform ([github.com/zundehq/zunde](https://gith
 
 **New to QBuddy?** [docs/getting-started.md](docs/getting-started.md) says what it needs, how to install it, how to see a first reading and a card, how to answer, what it costs and what it never does.
 
+## Try it
+
+QBuddy's first part reads your programs on your own machine: no account, no key and no cost. Three steps show it at
+work in VS Code or JupyterLab, on a tour of six short lessons. Cards and IBM's hardware can come later.
+
+**What you need:** Linux (QBuddy 0.1 is tried on Ubuntu 26.04, x86-64), Python 3.11 or later, Podman, and OpenShell
+0.1.10 with its gateway running. Step 1 of [getting started](docs/getting-started.md#installing-it) installs Podman
+and OpenShell.
+
+**1. QBuddy, and its sandbox image.** Podman builds the image once, in a few minutes:
+
+    git clone https://github.com/zundehq/QBuddy.git ~/qbuddy
+    mkdir -p ~/.local/bin && ln -s ~/qbuddy/bin/qbuddy ~/.local/bin/qbuddy
+    qbuddy image build
+
+If `qbuddy` is not found, `~/.local/bin` is not on your `PATH` yet: on Ubuntu, logging in again puts it there.
+
+**2. The extension, and the tour.** In VS Code:
+
+    code --install-extension qbuddy.qbuddy
+    code ~/qbuddy/tour                      # and trust the folder when VS Code asks
+
+or in JupyterLab, in an environment of its own; the extension brings JupyterLab with it:
+
+    python3 -m venv ~/.cache/qbuddy/jupyterlab-venv
+    ~/.cache/qbuddy/jupyterlab-venv/bin/pip install qbuddy-jupyterlab
+    ~/.cache/qbuddy/jupyterlab-venv/bin/jupyter lab ~/qbuddy/tour
+
+**3. Look.** Open `2_not_compiled.py` in VS Code, or `3_no_measurement.ipynb` in JupyterLab. Within about 15 seconds
+QBuddy marks the slip on the line where the program is made; hover over the mark for what QBuddy saw.
+[tour/README.md](tour/README.md) lists what it finds in each lesson, and what to try next.
+
+**For your own project,** add a `qbuddy.toml` to its folder that names the device and the files to read
+([getting started](docs/getting-started.md#your-first-reading)). **Cards,** written by a model on your own Anthropic
+or OpenAI key, and **jobs on IBM's hardware,** on your own IBM Quantum plan (the Open Plan is free), each need a
+little more setting up: [docs/getting-started.md](docs/getting-started.md) says what, what they cost, and what QBuddy
+never does.
+
 ## What it costs
 
 **QBuddy charges nothing.** It is open source under the Apache 2.0 licence and has no fee. Two things it uses can cost money. Each is billed to the developer by someone else, and only within a limit the developer sets:
@@ -187,6 +225,7 @@ Type `run bell.py` into the watch to be offered a job for the program `bell.py` 
 | [`sandbox/`](sandbox/README.md) | QBuddy's sandbox: its image, its pinned packages, its policy and the reviewed policy |
 | [`editors/vscode/`](editors/vscode/README.md), [`editors/jupyterlab/`](editors/jupyterlab/README.md) | QBuddy in VS Code and in JupyterLab, each with its own tests |
 | [`server/telemetry/`](server/telemetry/README.md) | QBuddy's telemetry server: a Cloudflare Worker and its D1 database, how to deploy them, and their tests |
+| [`tour/`](tour/README.md) | A tour of QBuddy: six short lessons, five with a beginner's slip, as a project |
 | [`circuits/`](circuits/README.md) | Three fixed circuits whose ideal outcomes are known, as a project |
 | `assets/` | QBuddy's logo, `logo.svg`; the VS Code extension's icon is the same, at 256 pixels |
 
