@@ -91,23 +91,33 @@ plan, and only after your yes.
 
 ## Installing it
 
-**QBuddy itself first.** The extension starts `qbuddy watch` and shows what it says: QBuddy runs on your machine,
-with its own sandbox. [Getting started](../../docs/getting-started.md) installs it and puts `qbuddy` on your `PATH`.
-
-**Then the extension:** search for **QBuddy** in VS Code's Extensions view and install it, or
+Search for **QBuddy** in VS Code's Extensions view and install it, or
 
     code --install-extension qbuddy.qbuddy
+
+**QBuddy comes inside the extension,** and **Get started with QBuddy** opens, to set up the machine in three steps,
+each marked done when QBuddy finds it so:
+
+1. **Install Podman and OpenShell.** QBuddy types one command into a terminal, for what the machine lacks: Podman from
+   your distribution, and OpenShell 0.1.10 by OpenShell's own installer, which checks its package against the
+   release's checksums and starts its gateway. Read it, press Enter, and give your password when `sudo` asks.
+2. **Build QBuddy's sandbox,** once, in a few minutes, with a notice that shows how far it has got.
+3. **Take the tour:** six short lessons, copied to `~/qbuddy-tour`, and opened.
+
+**QBuddy: Get started** opens it again, and **QBuddy: Check this machine** writes to QBuddy's output what the machine
+has and the command for what it lacks (`qbuddy doctor`). VS Code's terminals find the extension's own `qbuddy`, for
+cards and jobs: [getting started](../../docs/getting-started.md) says what they need.
 
 It then starts in any folder with a `qbuddy.toml` that you trust, and offers to set itself up in one with Qiskit
 programs and no `qbuddy.toml`. QBuddy runs the folder's programs, in its
 sandbox, to find the circuits they make, so in VS Code's Restricted Mode it is off, and its settings are hidden with
-it: trust the folder from **Restricted Mode** in the status bar. If `qbuddy` is not on your `PATH`, set **QBuddy:
-Command** (`qbuddy.command`) to its full path, such as `~/qbuddy/bin/qbuddy`.
+it: trust the folder from **Restricted Mode** in the status bar. **QBuddy: Command** (`qbuddy.command`) runs another
+`qbuddy` instead of the extension's own, such as a checkout's: `~/qbuddy/bin/qbuddy`.
 
 **QBuddy: Hardware** (`qbuddy.hardware`) watches with `--hardware`: jobs can then be offered to IBM, each with your
 yes first (see above).
 
-**From QBuddy's code,** to try a change to the extension:
+**From QBuddy's code,** to try a change to the extension, which then runs that checkout's QBuddy:
 
     code --extensionDevelopmentPath="$HOME/qbuddy/editors/vscode" PROJECT
 
@@ -127,4 +137,4 @@ sends them to QBuddy's telemetry server, a Cloudflare Worker that checks each ag
 ## Tests
 
     cd editors/vscode && npm test     # node --test, no dependencies
-    python3 -I test/test_package.py   # the package: what it holds, its manifest, its README's links
+    python3 -I test/test_package.py   # the package: what it holds, QBuddy inside it, its manifest, its README's links

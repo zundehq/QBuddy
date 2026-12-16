@@ -4,7 +4,9 @@
 // or the file, with CodeMirror's lint marks; its card, edit and check are in the mark's tooltip and in a side panel,
 // with Apply, Show more and Dismiss; jobs on IBM's hardware are offered, asked about and shown beside their
 // predictions there too. The page decides nothing itself: every answer is a line to the watch, which writes edits and
-// sends jobs through zunde.
+// sends jobs through zunde. On a machine not set up for QBuddy, the panel's Get started does what VS Code's
+// walkthrough does: it types the command that installs Podman and OpenShell into a terminal, builds the sandbox, and
+// opens the tour (qbuddy_jupyterlab/machine.py).
 
 import { ILabShell, JupyterFrontEnd, JupyterFrontEndPlugin } from '@jupyterlab/application';
 import { Dialog, ICommandPalette, InputDialog, Notification, showDialog } from '@jupyterlab/apputils';
@@ -27,10 +29,16 @@ declare function require(name: string): any;
 const { Model, IN_FLIGHT, ENDED_WITHOUT } = require('../../vscode/lib/model');
 const present = require('../../vscode/lib/present');
 const goalform = require('../../vscode/lib/goalform');
+const install = require('../../vscode/lib/install');
 
 const PLUGIN = 'qbuddy-jupyterlab:plugin';
 const PANEL = 'qbuddy-panel';
 const RETRY_MS = 5000;
+const BUILD_POLL_MS = 1000;
+const INSTALL_CHECK_MS = 10000;          // while a command typed into a terminal may be installing
+const INSTALL_CHECKS = 180;              // for at most half an hour
+const QUIET_MS = 400;                    // a terminal's shell has said its prompt when it says nothing more for this
+const GETTING_STARTED = 'https://github.com/zundehq/QBuddy/blob/main/docs/getting-started.md';
 
 const beaker = new LabIcon({
   name: 'qbuddy:beaker',
@@ -151,6 +159,7 @@ async function poll(session: Session): Promise<void> {
         session.model.state = said.ended_by === 'failed' ? 'failed' : 'stopped';
         session.model.why = said.why;
         schedule();
+        if (said.ended_by === 'failed') checkMachine(true);
         // Stopped to start again (a new limit, other settings) or for want of a page: start it again if a file of
         // the project is open.
         if (said.ended_by === 'restart' || said.ended_by === 'idle') {
@@ -872,7 +881,7 @@ class QBuddyPanel extends Widget {
       `${items.length === 1 ? ' that matters' : 's that matter'}`;
     // Every word in it is escaped (present.panelBody, and the two parts above); its buttons say what they do in
     // data-do, and are read by clicked() below. No script of the model's text can run here.
-    this.node.innerHTML = `<header><h1>QBuddy</h1>${statusHtml()}</header>${programsHtml()}` +
+    this.node.innerHTML = `<header><h1>QBuddy</h1>${statusHtml()}</header>${startHtml()}${programsHtml()}` +
       present.panelBody(items, this.chosen, spendOf(), jobsShown());
     if (this.focus === 'jobs') {
       const jobs = this.node.querySelector('#jobs');
@@ -910,6 +919,17 @@ class QBuddyPanel extends Widget {
     } else if (data.do === 'goal' && data.project !== undefined) {
       const session = sessions.get(data.project);
       if (session) editGoal(session);
+    } else if (data.do === 'install') {
+      installMachine();
+    } else if (data.do === 'check') {
+      checkMachine(false);
+    } else if (data.do === 'build') {
+      buildImage();
+    } else if (data.do === 'tour') {
+      openTour();
+    } else if (data.do === 'hide-start') {
+      startAsked = false;
+      this.render();
     }
   }
 }
@@ -989,6 +1009,233 @@ async function setDailyLimit(): Promise<void> {
   notify('info', `QBuddy: ${words} QBuddy starts again to use it.`, { autoClose: 10000 });
 }
 
+// ------------------------------------------------------------------ getting started
+
+let machine: any = null;           // what `qbuddy doctor --json` said last of the machine the server runs on
+let startAsked = false;            // Get started asked for: shown even when QBuddy is ready
+let setupOffered = false;          // the notice that QBuddy is not set up: once a page
+let setupNotice: string | null = null;
+let installChecks = 0;             // the checks left while a command typed into a terminal may be installing
+let followingBuild = false;
+
+function ready(): any {
+  return install.readiness(machine);
+}
+
+async function checkMachine(offer: boolean): Promise<any> {
+  try {
+    const answer = await call('GET', 'doctor');
+    if (answer.status === 200) machine = answer.said;
+  } catch (error) {
+    return machine;
+  }
+  panel.render();
+  if (machine && machine.build && machine.build.state === 'building') followBuild();
+  if (offer && machine && !ready().readings) offerSetup();
+  return machine;
+}
+
+function offerSetup(): void {
+  if (setupOffered) return;
+  setupOffered = true;
+  setupNotice = Notification.info('QBuddy is not set up on this machine yet.', { autoClose: false,
+    actions: [{ label: 'Get started', callback: () => getStarted() }] });
+}
+
+function getStarted(): void {
+  if (setupNotice !== null) Notification.dismiss(setupNotice);
+  setupNotice = null;
+  startAsked = true;
+  showPanel(null);
+  checkMachine(false);
+}
+
+// Get started, in the panel: shown while QBuddy cannot read programs here, and when asked for.
+function startHtml(): string {
+  if (!machine || (!startAsked && ready().readings)) return '';
+  const e = present.escapeHtml;
+  const now = ready();
+  const build = machine.build || { state: 'idle', lines: [] };
+  const last = (build.lines || []).slice(-1)[0] || '';
+  const command = install.machineCommand(machine);
+  const step = (done: boolean, title: string, words: string, more: string) =>
+    `<li class="${done ? 'done' : ''}"><h3><span class="tick">${done ? '✓' : ''}</span>${e(title)}</h3>` +
+    `<p>${e(words)}</p>${more}</li>`;
+  const button = (act: string, label: string, enabled = true, secondary = false) =>
+    `<button type="button" data-do="${act}"${secondary ? ' class="secondary"' : ''}${enabled ? '' : ' disabled'}>` +
+    `${e(label)}</button>`;
+  const why = machine.why ? `<p class="error">QBuddy could not check this machine: ${e(machine.why)}</p>` : '';
+  // With nothing checked, why is said above the steps.
+  const again = `<div class="actions">${button('check', 'Check again', true, true)}</div>`;
+  const toInstall = now.machine ? '' : command.text
+    ? `<pre>${e(command.text)}</pre><div class="actions">${button('install', 'Install them')}` +
+      `${button('check', 'Check again', true, true)}</div>`
+    : (machine.checks || []).length ? `<p class="quiet">${e(command.why)}</p>${again}` : again;
+  const building = build.state === 'building' ? `<p class="quiet">Building: ${e(last || 'starting')}</p>`
+    : build.state === 'failed' ? `<p class="error">The build failed: ${e(last)}</p>` : '';
+  const toBuild = now.image ? '' : `${building}<div class="actions">` +
+    `${button('build', build.state === 'building' ? 'Building…' : 'Build it', now.machine && build.state !== 'building')}</div>`;
+  const toTour = `<div class="actions">${button('tour', 'Open the tour', true, !now.image)}</div>`;
+  const later = now.readings ? `<p class="quiet">Cards and IBM's hardware, when you want them: cards are written by a ` +
+    `model on your own key, and jobs run on your own IBM Quantum plan. Each needs a little more, typed into a terminal: ` +
+    `<a href="${GETTING_STARTED}" target="_blank" rel="noopener">getting started</a> says how. Cards: ` +
+    `${now.cards ? 'ready' : 'not yet'} · jobs: ${now.jobs ? 'ready' : 'not yet'}.</p>` : '';
+  const checked = (machine.checks || []).length
+    ? `<details><summary>What QBuddy checked</summary><pre>${e(install.lines(machine).join('\n').trim())}</pre></details>` : '';
+  const hide = startAsked && now.readings ? `<div class="actions">${button('hide-start', 'Hide', true, true)}</div>` : '';
+  return `<section class="qbuddy-start"><h2>Get started with QBuddy</h2><p class="quiet">From nothing to QBuddy's ` +
+    `first readings in about ten minutes: no account, no key and no cost.</p>${why}<ol>` +
+    step(now.machine, 'Install Podman and OpenShell', 'QBuddy runs your code in a sandbox with no way out: ' +
+      'OpenShell\'s, on Podman. One command installs both, and asks for your password once.', toInstall) +
+    step(now.image, 'Build QBuddy\'s sandbox', 'Podman builds it once, in a few minutes, from packages pinned by ' +
+      'their hashes.', toBuild) +
+    step(Boolean(machine.tour), 'Take the tour', 'Six short lessons, five with a beginner\'s slip. QBuddy marks each ' +
+      'where it was made: hover over it.', toTour) +
+    `</ol>${later}${checked}${hide}</section>`;
+}
+
+// Types the command that installs what the machine lacks into a terminal of JupyterLab's, and runs nothing: the
+// developer reads it, presses Enter and gives their password.
+async function installMachine(): Promise<void> {
+  const said = await checkMachine(false);
+  const command = install.machineCommand(said);
+  if (!command.text) {
+    notify('info', `QBuddy: ${command.why}`, { autoClose: 10000 });
+    return;
+  }
+  let widget: any = null;
+  try {
+    widget = await app.commands.execute('terminal:create-new');
+  } catch (error) {
+    widget = null;
+  }
+  const terminal = widget && widget.content && widget.content.session;
+  if (!terminal) {
+    await showDialog({ title: 'Install Podman and OpenShell', body: textBody('This JupyterLab has no terminals. ' +
+      'Run this in a terminal of your own, then Check again in QBuddy\'s panel:', command.text),
+    buttons: [Dialog.okButton()] });
+    return;
+  }
+  typeInto(widget, command.text);
+  notify('info', 'QBuddy typed the command that installs what this machine lacks into a terminal. Read it, press ' +
+    'Enter there, and give your password when sudo asks.', { autoClose: false,
+    actions: [{ label: 'Check again', callback: () => checkMachine(false) }] });
+  const waiting = installChecks === 0;
+  installChecks = INSTALL_CHECKS;
+  if (waiting) waitForInstall();
+}
+
+// TEXT, typed into the terminal of WIDGET once its shell has said its prompt, with no Enter after it. The tab is named
+// then: JupyterLab names it when the terminal connects.
+function typeInto(widget: any, text: string): void {
+  const terminal = widget.content.session;
+  let typed = false;
+  let quiet: number | null = null;
+  const type = () => {
+    if (typed) return;
+    typed = true;
+    terminal.messageReceived.disconnect(heard);
+    terminal.send({ type: 'stdin', content: [text] });
+    widget.content.title.label = 'QBuddy: install';
+  };
+  const heard = (_: any, message: any) => {
+    if (message.type !== 'stdout') return;
+    if (quiet !== null) window.clearTimeout(quiet);
+    quiet = window.setTimeout(type, QUIET_MS);
+  };
+  terminal.messageReceived.connect(heard);
+  window.setTimeout(type, 10000);
+}
+
+// Checks the machine again now and then while a command typed into a terminal may be installing, and says so when
+// Podman and OpenShell are there.
+async function waitForInstall(): Promise<void> {
+  while (installChecks > 0) {
+    await sleep(INSTALL_CHECK_MS);
+    installChecks -= 1;
+    const said = await checkMachine(false);
+    if (said && install.readiness(said).machine) {
+      installChecks = 0;
+      if (!install.readiness(said).image) {
+        notify('success', 'QBuddy: Podman and OpenShell are installed, and OpenShell\'s gateway answers. Next, ' +
+          'QBuddy\'s sandbox.', { autoClose: false, actions: [{ label: 'Build it', callback: () => buildImage() }] });
+      }
+    }
+  }
+}
+
+async function buildImage(): Promise<void> {
+  let answer;
+  try {
+    answer = await call('POST', 'build');
+  } catch (error) {
+    return;
+  }
+  if (answer.status !== 200) return;
+  if (machine) machine.build = answer.said;
+  followBuild();
+}
+
+// The sandbox's build, as the server says it goes: in the panel and in a notice, then what it came to.
+async function followBuild(): Promise<void> {
+  if (followingBuild) return;
+  followingBuild = true;
+  const title = 'QBuddy: building its sandbox, once. Podman takes a few minutes.';
+  const id = Notification.emit(title, 'in-progress', { autoClose: false });
+  let said = (machine && machine.build) || { state: 'building', lines: [] };
+  try {
+    while (said.state === 'building') {
+      await sleep(BUILD_POLL_MS);
+      try {
+        said = (await call('GET', 'build')).said;
+      } catch (error) {
+        await sleep(RETRY_MS);
+        continue;
+      }
+      if (machine) machine.build = said;
+      const last = (said.lines || []).slice(-1)[0] || '';
+      Notification.update({ id, message: last ? `${title} ${last}`.slice(0, MOST_SHOWN) : title, type: 'in-progress' });
+      panel.render();
+    }
+  } finally {
+    followingBuild = false;
+  }
+  await checkMachine(false);
+  if (said.state === 'built') {
+    Notification.update({ id, type: 'success', message: 'QBuddy\'s sandbox is built: QBuddy can read your programs.',
+      autoClose: false, actions: [{ label: 'Open the tour', callback: () => openTour() }] });
+    restartAll();
+  } else {
+    const lines = (said.lines || []).join('\n');
+    Notification.update({ id, type: 'error', message: 'QBuddy: the sandbox was not built.', autoClose: false,
+      actions: [{ label: 'Read what it said', callback: () => showDialog({ title: 'QBuddy\'s sandbox was not built',
+        body: textBody('The build said, last:', lines), buttons: [Dialog.okButton()] }) }] });
+  }
+}
+
+// QBuddy's tour, copied into the folder JupyterLab serves unless it is there, and its first lesson opened.
+async function openTour(): Promise<void> {
+  let answer;
+  try {
+    answer = await call('POST', 'tour');
+  } catch (error) {
+    return;
+  }
+  if (answer.status !== 200) {
+    notify('error', `QBuddy: ${answer.said.why || 'the tour could not be opened'}`, { autoClose: false });
+    return;
+  }
+  if (machine) machine.tour = true;
+  panel.render();
+  const path = String(answer.said.path);
+  try {
+    await app.commands.execute('filebrowser:go-to-path', { path: path.split('/')[0] + '/', dontShowBrowser: true });
+  } catch (error) {
+    // No file browser: the lesson opens all the same.
+  }
+  if (path.endsWith('.ipynb')) documents.openOrReveal(path);
+}
+
 async function stopAll(): Promise<void> {
   try {
     await call('POST', 'stop', {});
@@ -1030,6 +1277,7 @@ const plugin: JupyterFrontEndPlugin<void> = {
         else notify('info', 'QBuddy watches a project when a notebook or file of it is open: a folder with qbuddy.toml.',
           { autoClose: 6000 });
       }],
+      ['qbuddy:get-started', 'QBuddy: Get started', () => getStarted()],
       ['qbuddy:restart', 'QBuddy: Restart', () => restartAll()],
       ['qbuddy:stop', 'QBuddy: Stop', () => stopAll()]
     ];
@@ -1074,6 +1322,7 @@ const plugin: JupyterFrontEndPlugin<void> = {
       if (sessions.size) schedule();
     }, 2000);
     panel.render();
+    checkMachine(true);
   }
 };
 

@@ -8,7 +8,10 @@ Then, in the Python environment JupyterLab runs from: pip install qbuddy_jupyter
 The wheel holds:
 - the server's part, the package qbuddy_jupyterlab;
 - the page's part, built, where JupyterLab looks for prebuilt extensions: share/jupyter/labextensions/qbuddy-jupyterlab;
-- the setting that turns the server's part on: etc/jupyter/jupyter_server_config.d/qbuddy_jupyterlab.json.
+- the setting that turns the server's part on: etc/jupyter/jupyter_server_config.d/qbuddy_jupyterlab.json;
+- QBuddy itself, as VS Code's extension carries it (editors/vscode/package.py makes the same list): in
+  qbuddy_jupyterlab/qbuddy/, marked by its file .bundled, with the `qbuddy` command that runs it
+  (qbuddy_jupyterlab/launcher.py). bin/qbuddy keeps the mode that lets it run.
 
 It is the package PyPI takes: its metadata names the repository, its issues and the getting-started guide, and its
 description is the README, with its links to other files of the repository made links to them on GitHub, as the VS
@@ -28,7 +31,7 @@ HERE = Path(__file__).resolve().parent
 REPOSITORY = HERE.parents[1]
 NAME = "qbuddy_jupyterlab"
 LAB_NAME = "qbuddy-jupyterlab"
-CODE = ["__init__.py", "handlers.py", "watches.py"]
+CODE = ["__init__.py", "handlers.py", "launcher.py", "machine.py", "watches.py"]
 WHEN = (2026, 12, 14, 0, 0, 0)   # every file's time, so that the same files make the same wheel
 ADDRESS = "https://github.com/zundehq/QBuddy"
 CLASSIFIERS = [
@@ -46,13 +49,28 @@ CLASSIFIERS = [
 ]
 
 
-def absolute_links(text):
-    """The README's text with its links to the repository's files made links to them on GitHub, by the VS Code
-    extension's packer."""
+def vscode_packer():
+    """The VS Code extension's packer, whose links and list of QBuddy's files this one shares."""
     spec = importlib.util.spec_from_file_location("vscode_package", HERE.parent / "vscode" / "package.py")
     packer = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(packer)
-    return packer.absolute_links(text, REPOSITORY, HERE.relative_to(REPOSITORY).as_posix(), ADDRESS)
+    return packer
+
+
+def absolute_links(text):
+    """The README's text with its links to the repository's files made links to them on GitHub."""
+    return vscode_packer().absolute_links(text, REPOSITORY, HERE.relative_to(REPOSITORY).as_posix(), ADDRESS)
+
+
+BUNDLED = f"{NAME}/qbuddy"   # where QBuddy is in the wheel
+
+
+def executable(path):
+    """Whether the entry PATH of the wheel is a file of the checkout's that its owner may run."""
+    if not path.startswith(BUNDLED + "/"):
+        return False
+    source = REPOSITORY / path[len(BUNDLED) + 1:]
+    return source.is_file() and bool(source.stat().st_mode & 0o100)
 
 
 def digest(data):
@@ -73,6 +91,10 @@ def contents(version):
         sys.exit(f"{', '.join(newer)} changed since the extension was built: run `npm run build` again")
     data = f"{NAME}-{version}.data/data"
     files = {f"{NAME}/{name}": (HERE / NAME / name).read_bytes() for name in CODE}
+    packer = vscode_packer()
+    for name in packer.bundle():
+        files[f"{BUNDLED}/{name}"] = (REPOSITORY / name).read_bytes()
+    files[f"{BUNDLED}/{packer.MARK[0]}"] = packer.MARK[1].encode()
     for path in sorted(built.rglob("*")):
         if path.is_file():
             files[f"{data}/share/jupyter/labextensions/{LAB_NAME}/{path.relative_to(built).as_posix()}"] = path.read_bytes()
@@ -94,12 +116,13 @@ Project-URL: Source, {ADDRESS}/tree/main/editors/jupyterlab
 Project-URL: Issues, {ADDRESS}/issues
 {classifiers}License-Expression: Apache-2.0
 License-File: LICENSE
-Requires-Python: >=3.9
+Requires-Python: >=3.11
 Requires-Dist: jupyter_server>=2.0,<3
 Requires-Dist: jupyterlab>=4.5,<5
 Description-Content-Type: text/markdown
 
 """ + absolute_links((HERE / "README.md").read_text())).encode()
+    files[f"{info}/entry_points.txt"] = f"[console_scripts]\nqbuddy = {NAME}.launcher:main\n".encode()
     files[f"{info}/WHEEL"] = b"Wheel-Version: 1.0\nGenerator: qbuddy package.py\nRoot-Is-Purelib: true\nTag: py3-none-any\n"
     files[f"{info}/licenses/LICENSE"] = (REPOSITORY / "LICENSE").read_bytes()
     record = [f"{path},{digest(data)},{len(data)}" for path, data in files.items()]
@@ -113,7 +136,7 @@ def main():
     with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as wheel:
         for path, data in contents(version).items():
             entry = zipfile.ZipInfo(path, WHEN)
-            entry.external_attr = 0o644 << 16
+            entry.external_attr = (0o100755 if executable(path) else 0o100644) << 16
             entry.compress_type = zipfile.ZIP_DEFLATED
             wheel.writestr(entry, data)
     print(out)

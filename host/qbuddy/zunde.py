@@ -28,7 +28,13 @@ class ZundeError(Exception):
 
 
 def checkout():
-    return os.path.realpath(os.environ.get("QBUDDY_ZUNDE") or REPOSITORY.parent / "zunde")
+    """zunde's checkout: where QBUDDY_ZUNDE names; or beside this one; or, for a QBuddy that came inside an editor's
+    extension (it has the mark .bundled), with nothing of the developer's beside it, at ~/zunde."""
+    if os.environ.get("QBUDDY_ZUNDE"):
+        return os.path.realpath(os.environ["QBUDDY_ZUNDE"])
+    if (REPOSITORY / ".bundled").is_file():
+        return os.path.realpath(os.path.join(os.path.expanduser("~"), "zunde"))
+    return os.path.realpath(REPOSITORY.parent / "zunde")
 
 
 def _git(*args):

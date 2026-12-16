@@ -8,7 +8,7 @@ import re
 import subprocess
 import sys
 
-from . import REPOSITORY, accuracy, bridge, fake_ibm, goalfile, ibm, image, openshell, state, telemetry, watch, zunde
+from . import REPOSITORY, accuracy, bridge, doctor, fake_ibm, goalfile, ibm, image, openshell, state, telemetry, watch, zunde
 from . import cards as carding
 from . import jobs as jobbing
 from . import ledger as ledgers
@@ -101,6 +101,9 @@ qbuddy fake-ibm [--port PORT] [--key KEY]
     Runs a fake IBM Quantum on 127.0.0.1, for trying the hardware loop at no cost.
 qbuddy zunde build
     Builds zunde's gateway and session runner for QBuddy, and its Claude session image.
+qbuddy doctor [--json]
+    What this machine has of what QBuddy needs, for readings, cards and
+    jobs, and what to do for what it lacks. Keys are told by name alone.
 qbuddy image name | build | test
     The sandbox image this checkout names; builds it; runs the worker's tests in it.
 qbuddy down [PROJECT]
@@ -163,6 +166,8 @@ def main(argv):
     faking.add_argument("--key")
     zunding = commands.add_parser("zunde")
     zunding.add_argument("what", choices=["build"])
+    doctoring = commands.add_parser("doctor")
+    doctoring.add_argument("--json", action="store_true")
     imaging = commands.add_parser("image")
     imaging.add_argument("what", choices=["name", "build", "test"])
     down = commands.add_parser("down")
@@ -248,6 +253,8 @@ def main(argv):
             gateway, runner, session_image = zunde.build()
             print(json.dumps({"gateway": gateway, "session_runner": runner, "session_image": session_image}))
             return 0
+        if arguments.command == "doctor":
+            return doctor.main(arguments.json)
         if arguments.command == "image":
             if arguments.what == "name":
                 print(image.name())

@@ -1,7 +1,11 @@
 # QBuddy for JupyterLab
 
 QBuddy's findings, cards and jobs beside your Qiskit code, in JupyterLab 4.5 and later: in notebooks' cells and in
-Python files.
+Python files. QBuddy comes inside the package, and **Get started**, in its panel, sets up the rest.
+
+    sudo apt install -y python3-venv           # Ubuntu's Python makes environments with it
+    python3 -m venv ~/qbuddy-lab && . ~/qbuddy-lab/bin/activate
+    pip install qbuddy-jupyterlab && jupyter lab
 
 Open a notebook or a Python file from a folder with a `qbuddy.toml`, and the extension starts `qbuddy watch FOLDER`
 on the Jupyter server and shows what it says where you work:
@@ -63,26 +67,28 @@ that writes them, and the limit caps it.
 
 ## Installing it
 
-**QBuddy itself first.** The extension starts `qbuddy watch` on the Jupyter server: QBuddy runs on your machine, with
-its own sandbox. [Getting started](../../docs/getting-started.md) installs it and puts `qbuddy` on your `PATH`.
+**From PyPI, with QBuddy inside.** From 0.1.1 the package carries QBuddy itself, as VS Code's extension does. Install
+it into the Python environment JupyterLab runs from, or into one of its own, where JupyterLab comes with it (the three
+lines above). It is one package with the extension's two parts and QBuddy: the server's part, which runs the watches;
+the page's, built; and QBuddy, with the `qbuddy` command in the environment's `bin`. `jupyter labextension list` then
+lists `qbuddy-jupyterlab`, and `jupyter server extension list` lists `qbuddy_jupyterlab`. Restart JupyterLab.
 
-**Then the extension,** from PyPI, into the Python environment JupyterLab runs from:
+**Then Get started,** in QBuddy's panel. A notice offers it while QBuddy cannot read programs on this machine, and
+**QBuddy: Get started** shows it at any time. Each of its three steps is ticked when what it needs is there:
 
-    /path/to/jupyterlab/env/bin/pip install qbuddy-jupyterlab
+1. **Install them** types the one command that installs Podman and OpenShell into a terminal of JupyterLab's. Read
+   it, press Enter, and give your password when `sudo` asks. The step is ticked by itself once they are installed.
+2. **Build it** builds QBuddy's sandbox, once, in a few minutes; a notice shows how it goes.
+3. **Open the tour** copies QBuddy's tour into the folder JupyterLab serves, as `qbuddy-tour`, and opens its first
+   lesson. It is kept as you change it.
 
-It is one package with both of the extension's parts: the server's, which runs the watches, and the page's, built.
-`jupyter labextension list` then lists `qbuddy-jupyterlab`, and `jupyter server extension list` lists
-`qbuddy_jupyterlab`. Restart JupyterLab.
-
-If you have no JupyterLab yet, an environment of its own will do; JupyterLab comes with the extension:
-
-    python3 -m venv ~/.cache/qbuddy/jupyterlab-venv
-    ~/.cache/qbuddy/jupyterlab-venv/bin/pip install qbuddy-jupyterlab
-    ~/.cache/qbuddy/jupyterlab-venv/bin/jupyter lab ~/qbuddy/tour     # QBuddy's tour: six lessons, five with a slip
+Get started is for JupyterLab running on your own machine, the one whose code QBuddy reads. On a JupyterHub, a
+terminal's `sudo` is someone else's to give. Cards and IBM's hardware need a little more, typed into a terminal:
+[getting started](../../docs/getting-started.md) says how, and `qbuddy doctor` says what this machine lacks.
 
 The server's part starts `qbuddy` from, in order: `c.QBuddy.command` in a Jupyter server config file, the
-`QBUDDY_COMMAND` environment variable, or your `PATH` (`ln -s ~/qbuddy/bin/qbuddy ~/.local/bin/qbuddy`). It answers
-only through the Jupyter server's own login, and starts a watch only for a folder inside what the server serves.
+`QBUDDY_COMMAND` environment variable, the QBuddy that came with the package, or your `PATH`. It answers only through
+the Jupyter server's own login, and starts a watch only for a folder inside what the server serves.
 
 **From QBuddy's code,** build the package, then install it the same way:
 
@@ -107,5 +113,7 @@ QBuddy), and after `qbuddy telemetry off`. About once an hour, a watch sends it 
 ## Tests
 
     python3 -I tests/test_watches.py        # the server's part, against a stand-in qbuddy
+    python3 -I tests/test_machine.py        # Get started's server part, against a stand-in qbuddy
     npm test                                 # where a mark goes, with CodeMirror's own lint, headless
-    python3 -I tests/test_package.py        # the wheel: what it holds, its metadata for PyPI, its record
+    python3 -I tests/test_package.py        # the wheel: what it holds, its metadata for PyPI, its record, and
+                                             # QBuddy inside it, installed by pip into an environment of its own

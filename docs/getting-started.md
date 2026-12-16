@@ -22,9 +22,26 @@ QBuddy 0.1 is tried on Linux only: Ubuntu 26.04 on x86-64.
 
 ## Installing it
 
-**1. Podman and OpenShell.** Podman from your distribution (`sudo apt install podman`). OpenShell 0.1.10 from its
-releases on GitHub, `ai-openshell/openshell`: download `openshell_0.1.10-1_amd64.deb`, check that its SHA-256 is the
-one in the release's file of checksums, install it, and start its gateway:
+**In VS Code or JupyterLab, the extension does this for you.** Install **QBuddy** from VS Code's Extensions view:
+QBuddy comes inside it, and **Get started with QBuddy** opens, to install Podman and OpenShell, build the sandbox and
+open the tour ([its README](../editors/vscode/README.md#installing-it)). In JupyterLab, QBuddy comes inside the
+`qbuddy-jupyterlab` package, and **Get started**, in QBuddy's panel, does the same
+([its README](../editors/jupyterlab/README.md#installing-it)):
+
+    sudo apt install -y python3-venv           # Ubuntu's Python makes environments with it
+    python3 -m venv ~/qbuddy-lab && . ~/qbuddy-lab/bin/activate
+    pip install qbuddy-jupyterlab && jupyter lab
+
+Below is the same by hand, for the terminal.
+
+**1. Podman and OpenShell,** in one command: Podman from your distribution, and OpenShell 0.1.10 by OpenShell's own
+installer, at its v0.1.10 tag, which downloads the release's package, checks it against the release's checksums,
+installs it, and starts and registers its gateway as a service of yours. It asks for your password once:
+
+    sudo apt install -y podman && curl -LsSf https://raw.githubusercontent.com/ai-openshell/openshell/v0.1.10/install.sh | OPENSHELL_VERSION=v0.1.10 sh
+
+Or OpenShell by hand, from its releases on GitHub, `ai-openshell/openshell`: download `openshell_0.1.10-1_amd64.deb`,
+check that its SHA-256 is the one in the release's file of checksums, install it, and start its gateway:
 
     sha256sum openshell_0.1.10-1_amd64.deb             # the same as the release's file of checksums says
     sudo apt install ./openshell_0.1.10-1_amd64.deb
@@ -51,6 +68,9 @@ hashes. This takes a few minutes, once, and again only when QBuddy's image chang
 
     rustup toolchain install 1.100.1 --profile minimal   # if rustup has not fetched it already
     qbuddy zunde build
+
+**Then, or whenever something does not work:** `qbuddy doctor` says what the machine has of what QBuddy needs, for
+readings, for cards and for jobs, and the command for each thing it lacks. It tells a key by its name alone.
 
 ## Your first reading
 
@@ -101,8 +121,8 @@ with **Apply**, **Show more** and **Dismiss**. The status bar shows the goal, wh
 spend on cards. The [extension's README](../editors/vscode/README.md) has the rest.
 
 **JupyterLab:** install the `qbuddy-jupyterlab` package from PyPI into the Python environment JupyterLab runs from
-(`pip install qbuddy-jupyterlab`), and restart JupyterLab. Open a notebook or a file in a folder with a
-`qbuddy.toml`. Its marks and cards appear beside your code, and in QBuddy's panel, which has the goal, with
+(`pip install qbuddy-jupyterlab`), and restart JupyterLab; it carries QBuddy, and puts its `qbuddy` command in the
+environment's `bin`. Open a notebook or a file in a folder with a `qbuddy.toml`. Its marks and cards appear beside your code, and in QBuddy's panel, which has the goal, with
 **Edit goal**. The [extension's README](../editors/jupyterlab/README.md) has the rest.
 
 Both editors start `qbuddy` from your `PATH`, which is why step 2 links it into `~/.local/bin`.
@@ -160,8 +180,8 @@ its results in the sandbox, beside what it predicted. `qbuddy jobs PROJECT` list
 - **A job uses QPU time from your IBM plan,** only after your yes, and never more than the ceiling you set for any
   28 days. The Open Plan has about 10 minutes in each 28 days.
 
-How fast it is, measured on this machine, is in the [README](../README.md#three-speeds): a save's first reading in
-under a second at the median; a card in about 20 s.
+How fast it is, measured on 15 December 2026 on a machine with four processors: a save's first reading in under a
+second at the median; a card in about 20 s.
 
 ## What it never does
 

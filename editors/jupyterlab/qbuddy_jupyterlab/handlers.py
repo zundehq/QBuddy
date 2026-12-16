@@ -9,6 +9,9 @@ login, as every address of Jupyter's does: a page of JupyterLab's reaches them, 
 - POST goal    {project, changes, digest}: the form's changes, written by `qbuddy goal --set`, or why not
 - POST limit   {dollars}: the daily limit on cards; every watch starts again with it
 - POST stop    {project}: stops one watch, or every one with no project
+- GET  doctor: what `qbuddy doctor --json` says of the machine, whether the tour is copied, and the sandbox's build
+- POST build: starts `qbuddy image build`, unless it is under way; GET build: how it goes, and its last lines
+- POST tour: QBuddy's tour, copied into the folder the server serves unless it is there; the lesson to open
 """
 
 import asyncio
@@ -18,14 +21,16 @@ import tornado
 from jupyter_server.base.handlers import APIHandler
 from jupyter_server.utils import url_path_join
 
+from .machine import Machine, TourError
 from .watches import IDLE_S, Watches, WatchError
 
 WAIT_S = 20
 
 
 class Base(APIHandler):
-    def initialize(self, watches):
+    def initialize(self, watches, machine):
         self.watches = watches
+        self.machine = machine
 
     def body(self):
         try:
@@ -138,6 +143,32 @@ class StopHandler(Base):
         self.reply(200, {"stopping": True})
 
 
+class DoctorHandler(Base):
+    @tornado.web.authenticated
+    async def get(self):
+        self.reply(200, await self.off_the_loop(self.machine.doctor))
+
+
+class BuildHandler(Base):
+    @tornado.web.authenticated
+    def get(self):
+        self.reply(200, self.machine.build.now())
+
+    @tornado.web.authenticated
+    async def post(self):
+        self.reply(200, await self.off_the_loop(self.machine.start_build))
+
+
+class TourHandler(Base):
+    @tornado.web.authenticated
+    async def post(self):
+        try:
+            found = await self.off_the_loop(self.machine.tour)
+        except (TourError, OSError) as error:
+            return self.reply(400, {"why": str(error)})
+        self.reply(200, found)
+
+
 def setup(serverapp):
     """Adds QBuddy's addresses to the server, stops a watch no page has asked about for IDLE_S, and stops every watch
     when the server stops."""
@@ -145,11 +176,13 @@ def setup(serverapp):
 
     chosen = serverapp.config.get("QBuddy", {}).get("command")
     watches = Watches(serverapp.root_dir, command=chosen if isinstance(chosen, str) and chosen else None)
+    machine = Machine(serverapp.root_dir, watches.command)
     base = serverapp.web_app.settings["base_url"]
     routes = [("watch", WatchHandler), ("events", EventsHandler), ("say", SayHandler), ("history", HistoryHandler),
-              ("goal", GoalHandler), ("limit", LimitHandler), ("stop", StopHandler)]
-    serverapp.web_app.add_handlers(".*$", [(url_path_join(base, "qbuddy", name), handler, {"watches": watches})
-                                           for name, handler in routes])
+              ("goal", GoalHandler), ("limit", LimitHandler), ("stop", StopHandler), ("doctor", DoctorHandler),
+              ("build", BuildHandler), ("tour", TourHandler)]
+    serverapp.web_app.add_handlers(".*$", [(url_path_join(base, "qbuddy", name), handler,
+                                            {"watches": watches, "machine": machine}) for name, handler in routes])
     tornado.ioloop.PeriodicCallback(watches.stop_idle, 60_000).start()
     atexit.register(watches.stop_all, "stopped", "the Jupyter server stopped", True)
     serverapp.log.info("QBuddy: watches start as notebooks and files in a folder with qbuddy.toml are opened; "

@@ -29,6 +29,9 @@ const choices = [];           // what the developer chooses in each, in turn: an
 const pressed = [];           // the button the developer presses on each notice that has buttons, in turn
 const picks = [];             // what each quick pick offered
 const registered = { hover: [], actions: [], lenses: [], commands: new Map(), diagnostics: new Map() };
+const terminals = [];         // each terminal the extension made: its name, what was typed into it, and whether it was run
+const executed = [];          // each command the extension ran that it did not register itself: [name, ...args]
+const progressed = [];        // each notice of progress: its title, and the messages it showed
 const afterClose = [];        // what the extension did to an output or underlines VS Code had closed
 const status = { text: '', tooltip: '', shown: false, show() { this.shown = true; }, hide() { this.shown = false; }, dispose() {} };
 const goalStatus = { text: '', tooltip: '', shown: false, show() { this.shown = true; }, hide() { this.shown = false; }, dispose() {} };
@@ -61,6 +64,7 @@ const vscode = {
   CodeLens: class { constructor(range, command) { Object.assign(this, { range, command }); } },
   EventEmitter,
   StatusBarAlignment: { Right: 2 },
+  ProgressLocation: { Notification: 15 },
   ViewColumn: { One: 1, Beside: -2 },
   window: {
     createOutputChannel: () => {
@@ -75,6 +79,18 @@ const vscode = {
     showErrorMessage: (m) => { told.push(m); return Promise.resolve(undefined); },
     setStatusBarMessage: () => nothing(),
     showInputBox: (options) => { asked.push(options.prompt); return Promise.resolve(typed.shift()); },
+    createTerminal: (options) => {
+      const terminal = { name: options.name, typed: [], shown: false, show() { this.shown = true; },
+        sendText(text, run) { this.typed.push([text, run]); }, dispose() {} };
+      terminals.push(terminal);
+      return terminal;
+    },
+    onDidCloseTerminal: nothing,
+    withProgress: (options, task) => {
+      const notice = { title: options.title, messages: [] };
+      progressed.push(notice);
+      return Promise.resolve(task({ report: (m) => notice.messages.push(m.message) }, { onCancellationRequested: nothing }));
+    },
     createWebviewPanel: () => {
       webview = { html: '', cspSource: 'vscode-resource:', onDidReceiveMessage(fn) { this.handler = fn; } };
       return { webview, onDidDispose() {}, reveal() {} };
@@ -95,7 +111,8 @@ const vscode = {
   },
   commands: {
     registerCommand: (name, fn) => { registered.commands.set(name, fn); return nothing(); },
-    executeCommand: (name, ...args) => registered.commands.get(name)(...args),
+    executeCommand: (name, ...args) => (registered.commands.has(name) ? registered.commands.get(name)(...args)
+      : (executed.push([name, ...args]), Promise.resolve())),
   },
   workspace: {
     getConfiguration: () => ({ get: (key) => config[key] }),
@@ -678,3 +695,169 @@ test('a folder with Qiskit programs and no qbuddy.toml is offered QBuddy, set up
       fs.rmSync(root, { recursive: true, force: true });
     }
   });
+
+// ---------------------------------------------------------------- getting started
+
+// An extension's folder with QBuddy inside it, as the package has it, whose qbuddy is a stand-in: `doctor --json`
+// prints what DOCTOR returns for the files the stand-in has written; `image build` prints a step and writes the image;
+// `watch` says what it was started with, and ends as WATCH says.
+function withQBuddyInside(watch = 'stay') {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'qbuddy-inside-'));
+  const ext = path.join(root, 'ext');
+  fs.mkdirSync(path.join(ext, 'qbuddy', 'bin'), { recursive: true });
+  fs.mkdirSync(path.join(ext, 'qbuddy', 'tour'), { recursive: true });
+  fs.writeFileSync(path.join(ext, 'qbuddy', 'tour', 'qbuddy.toml'), '[goal]\ndevice = "ibm_fez"\n');
+  fs.writeFileSync(path.join(ext, 'qbuddy', 'tour', '1_bell.ipynb'), '{}\n');
+  const marks = path.join(root, 'marks');
+  fs.mkdirSync(marks);
+  fs.writeFileSync(path.join(ext, 'qbuddy', 'bin', 'qbuddy'), `#!${process.execPath}
+const fs = require('fs');
+const path = require('path');
+const marks = ${JSON.stringify(marks)};
+const [command, what] = process.argv.slice(2);
+const has = (name) => fs.existsSync(path.join(marks, name));
+if (command === 'doctor') {
+  const check = (name, ok, fix) => ({ group: 'readings', name, ok, said: name + (ok ? ' is there' : ' is not there'),
+    fix: ok ? null : fix });
+  const checks = [check('python', true), check('podman', has('podman'), 'sudo apt install -y podman'),
+    check('openshell', has('openshell'), 'curl -LsSf https://example/install.sh | OPENSHELL_VERSION=v0.1.10 sh'),
+    check('landlock', true), check('image', has('image'), 'qbuddy image build')];
+  if (has('openshell')) checks.splice(3, 0, check('gateway', true));
+  const readings = checks.every((c) => c.ok);
+  process.stdout.write(JSON.stringify({ checks, ready: { readings, cards: false, jobs: false } }) + '\\n');
+  process.exit(readings ? 0 : 1);
+} else if (command === 'image' && what === 'build') {
+  process.stdout.write('STEP 1/6: FROM python\\n');
+  fs.writeFileSync(path.join(marks, 'image'), '');
+} else if (command === 'watch') {
+  fs.writeFileSync(path.join(marks, 'watched'), process.argv.slice(2).join(' '));
+  ${watch === 'fail' ? "process.stderr.write('qbuddy: the sandbox runtime, openshell, is not installed\\\\n'); process.exit(2);"
+    : "process.stdout.write(JSON.stringify({ event: 'watching', root: process.argv[3], files: 1 }) + '\\\\n'); " +
+      "process.on('SIGTERM', () => process.exit(0)); setInterval(() => {}, 1000);"}
+}
+`, { mode: 0o755 });
+  const mark = (name) => fs.writeFileSync(path.join(marks, name), '');
+  return { root, ext, marks, mark };
+}
+
+function aCollection() {
+  return { description: '', prepended: [], clear() { this.prepended = []; }, prepend(name, value) { this.prepended.push([name, value]); } };
+}
+
+test('with qbuddy.command empty, the QBuddy inside the extension is run, and VS Code\'s terminals find it', async () => {
+  const { root, ext, marks } = withQBuddyInside();
+  const project = path.join(root, 'project');
+  fs.mkdirSync(project);
+  fs.writeFileSync(path.join(project, 'qbuddy.toml'), '[goal]\ndevice = "ibm_fez"\n');
+  config.command = '';
+  vscode.workspace.workspaceFolders = [{ uri: { fsPath: project } }];
+  const collection = aCollection();
+  try {
+    extension.activate({ subscriptions: [], extensionPath: ext, environmentVariableCollection: collection });
+    await until(() => fs.existsSync(path.join(marks, 'watched')));
+    assert.strictEqual(fs.readFileSync(path.join(marks, 'watched'), 'utf8'), `watch ${project}`);
+    assert.deepStrictEqual(collection.prepended, [['PATH', path.join(ext, 'qbuddy', 'bin') + path.delimiter]]);
+    await extension.deactivate();
+    // The developer's own qbuddy, named in the setting, is run instead, and the terminals are left as they were.
+    config.command = '/nowhere/qbuddy';
+    vscode.workspace.workspaceFolders = [];
+    extension.activate({ subscriptions: [], extensionPath: ext, environmentVariableCollection: collection });
+    assert.deepStrictEqual(collection.prepended, []);
+  } finally {
+    await extension.deactivate();
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('Install Podman and OpenShell types what the machine lacks into a terminal, and does not run it', async () => {
+  const { root, ext } = withQBuddyInside();
+  config.command = '';
+  vscode.workspace.workspaceFolders = [];
+  told.length = 0;
+  executed.length = 0;
+  terminals.length = 0;
+  try {
+    extension.activate({ subscriptions: [], extensionPath: ext });
+    await vscode.commands.executeCommand('qbuddy.install.machine');
+    assert.strictEqual(terminals.length, 1);
+    assert.strictEqual(terminals[0].name, 'QBuddy: install');
+    assert.ok(terminals[0].shown);
+    assert.deepStrictEqual(terminals[0].typed, [['sudo apt install -y podman && curl -LsSf https://example/install.sh | ' +
+      'OPENSHELL_VERSION=v0.1.10 sh', false]]);
+    assert.ok(told.some((t) => t.startsWith('QBuddy typed the command that installs what this machine lacks')));
+    assert.ok(executed.some((e) => e[0] === 'setContext' && e[1] === 'qbuddy.ready.machine' && e[2] === false));
+  } finally {
+    await extension.deactivate();
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('Build the sandbox shows how far the build has got, and says when QBuddy can read', async () => {
+  const { root, ext, mark } = withQBuddyInside();
+  mark('podman');
+  mark('openshell');
+  config.command = '';
+  vscode.workspace.workspaceFolders = [];
+  told.length = 0;
+  executed.length = 0;
+  progressed.length = 0;
+  try {
+    extension.activate({ subscriptions: [], extensionPath: ext });
+    await vscode.commands.executeCommand('qbuddy.install.image');
+    assert.deepStrictEqual(progressed.map((p) => p.title), ['QBuddy: building its sandbox, once']);
+    assert.ok(progressed[0].messages.includes('STEP 1/6: FROM python'));
+    assert.ok(told.includes("QBuddy's sandbox is built: QBuddy can read your programs."));
+    assert.ok(executed.some((e) => e[0] === 'setContext' && e[1] === 'qbuddy.ready.image' && e[2] === true));
+  } finally {
+    await extension.deactivate();
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('the tour is copied to ~/qbuddy-tour the first time, kept after that, and opened', async () => {
+  const { root, ext } = withQBuddyInside();
+  const home = process.env.HOME;
+  process.env.HOME = path.join(root, 'home');
+  fs.mkdirSync(process.env.HOME);
+  const tour = path.join(process.env.HOME, 'qbuddy-tour');
+  config.command = '';
+  vscode.workspace.workspaceFolders = [];
+  executed.length = 0;
+  try {
+    extension.activate({ subscriptions: [], extensionPath: ext });
+    await vscode.commands.executeCommand('qbuddy.install.tour');
+    assert.deepStrictEqual(fs.readdirSync(tour).sort(), ['1_bell.ipynb', 'qbuddy.toml']);
+    const opened = executed.filter((e) => e[0] === 'vscode.openFolder');
+    assert.deepStrictEqual(opened.map((e) => [e[1].fsPath, e[2]]), [[tour, { forceNewWindow: false }]]);
+    fs.writeFileSync(path.join(tour, '1_bell.ipynb'), 'changed\n');
+    await vscode.commands.executeCommand('qbuddy.install.tour');
+    assert.strictEqual(fs.readFileSync(path.join(tour, '1_bell.ipynb'), 'utf8'), 'changed\n');
+  } finally {
+    process.env.HOME = home;
+    await extension.deactivate();
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('a watch that cannot start, on a machine not set up, offers getting started, once', async () => {
+  const { root, ext } = withQBuddyInside('fail');
+  const project = path.join(root, 'project');
+  fs.mkdirSync(project);
+  fs.writeFileSync(path.join(project, 'qbuddy.toml'), '[goal]\ndevice = "ibm_fez"\n');
+  config.command = '';
+  vscode.workspace.workspaceFolders = [{ uri: { fsPath: project } }];
+  told.length = 0;
+  executed.length = 0;
+  pressed.push('Get started');
+  try {
+    extension.activate({ subscriptions: [], extensionPath: ext });
+    await until(() => executed.some((e) => e[0] === 'workbench.action.openWalkthrough'));
+    assert.deepStrictEqual(executed.filter((e) => e[0] === 'workbench.action.openWalkthrough'),
+      [['workbench.action.openWalkthrough', 'qbuddy.qbuddy#getStarted', false]]);
+    assert.strictEqual(told.filter((t) => t === 'QBuddy is not set up on this machine yet.').length, 1);
+  } finally {
+    pressed.length = 0;
+    await extension.deactivate();
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});

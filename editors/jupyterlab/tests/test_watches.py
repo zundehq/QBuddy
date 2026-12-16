@@ -8,10 +8,12 @@ stopping, by the developer, for want of a page, and when the server stops.
 import asyncio
 import json
 import os
+import subprocess
 import sys
 import tempfile
 import time
 import unittest
+import unittest.mock
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parents[1]
@@ -185,6 +187,28 @@ class Watches(unittest.TestCase):
         said = broken.ensure("work/circuits/bell.py", False, True)
         self.assertEqual(said["state"], "ended")
         self.assertIn("QBUDDY_COMMAND", broken.get("work/circuits").why)
+
+    def test_qbuddy_is_the_one_named_then_the_one_that_came_with_the_package_then_the_paths(self):
+        unnamed = watches.Watches(str(self.served))
+        inside = ["/venv/bin/python", "-I", "-c", "start", "/inside/host"]
+        with unittest.mock.patch.dict(os.environ, {"QBUDDY_COMMAND": "/named/qbuddy"}):
+            self.assertEqual(watches.Watches(str(self.served), command="/chosen/qbuddy").command(), ["/chosen/qbuddy"])
+            self.assertEqual(unnamed.command(), ["/named/qbuddy"])
+        environment = {k: v for k, v in os.environ.items() if k != "QBUDDY_COMMAND"}
+        with unittest.mock.patch.dict(os.environ, environment, clear=True):
+            with unittest.mock.patch.object(watches.launcher, "command", return_value=inside):
+                self.assertEqual(unnamed.command(), inside)
+            with unittest.mock.patch.object(watches.launcher, "command", return_value=None), \
+                    unittest.mock.patch.object(watches.shutil, "which", return_value="/usr/bin/qbuddy"):
+                self.assertEqual(unnamed.command(), ["/usr/bin/qbuddy"])
+
+    def test_from_a_checkout_the_qbuddy_that_came_with_it_is_the_checkouts_own(self):
+        command = watches.launcher.command()
+        self.assertEqual(command[:2], [sys.executable, "-I"])
+        self.assertEqual(command[-1], str(HERE.parents[1] / "host"))
+        said = subprocess.run([*command, "image", "name"], capture_output=True, text=True, timeout=60)
+        self.assertEqual(said.returncode, 0, said.stderr)
+        self.assertTrue(said.stdout.strip().startswith("localhost/qbuddy-sandbox:"))
 
     def test_a_page_that_comes_late_reads_what_is_kept_and_learns_where_it_starts(self):
         self.watches.ensure("work/circuits/bell.py", False, True)

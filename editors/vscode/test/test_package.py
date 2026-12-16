@@ -6,8 +6,10 @@
 import importlib.util
 import io
 import json
+import os
 import re
 import shutil
+import subprocess
 import tempfile
 import unittest
 import unittest.mock
@@ -68,11 +70,35 @@ class ThePackage(unittest.TestCase):
         cls.json = json.loads((EXTENSION / "package.json").read_text())
         cls.entries = package.contents(cls.json)
 
-    def test_it_holds_the_extension_its_icon_readme_and_licence_and_nothing_else(self):
-        self.assertEqual(sorted(self.entries), sorted([
+    def test_it_holds_the_extension_its_icon_readme_and_licence_and_qbuddy_and_nothing_else(self):
+        self.assertEqual(sorted(e for e in self.entries if not e.startswith("extension/qbuddy/")), sorted([
             "[Content_Types].xml", "extension.vsixmanifest", "extension/package.json", "extension/extension.js",
-            "extension/lib/model.js", "extension/lib/present.js", "extension/lib/goalform.js", "extension/images/icon.png",
-            "extension/README.md", "extension/LICENSE.txt"]))
+            "extension/lib/model.js", "extension/lib/present.js", "extension/lib/goalform.js", "extension/lib/install.js",
+            "extension/walkthrough/machine.md", "extension/walkthrough/image.md", "extension/walkthrough/more.md",
+            "extension/images/icon.png", "extension/images/tour.png", "extension/README.md", "extension/LICENSE.txt"]))
+        bundled = sorted(e[len("extension/qbuddy/"):] for e in self.entries if e.startswith("extension/qbuddy/"))
+        self.assertEqual(bundled, sorted([*package.bundle(), ".bundled"]))
+        for needed in ("bin/qbuddy", "host/qbuddy/cli.py", "host/qbuddy/doctor.py", "sandbox/Containerfile",
+                       "sandbox/requirements.txt", "sandbox/policy.yaml", "worker/qbuddy_worker/__init__.py",
+                       "zunde/write_card.json", "companion/instructions.md", "tour/qbuddy.toml", "LICENSE"):
+            self.assertIn(needed, bundled)
+        self.assertEqual([e for e in bundled if "__pycache__" in e or e.endswith(".pyc")], [])
+
+    def test_every_file_the_walkthrough_shows_is_in_the_package(self):
+        steps = self.json["contributes"]["walkthroughs"][0]["steps"]
+        shown = [step["media"].get("markdown") or step["media"].get("image") for step in steps]
+        self.assertEqual([name for name in shown if f"extension/{name}" not in self.entries], [])
+        commands = {c["command"] for c in self.json["contributes"]["commands"]}
+        linked = {link for step in steps for link in re.findall(r"\(command:([\w.]+)\)", step["description"])}
+        self.assertTrue(linked)
+        self.assertEqual(linked - commands, set())
+
+    def test_every_kind_of_file_has_its_content_type(self):
+        listed = set(re.findall(r'Extension="([^"]+)"', self.entries["[Content_Types].xml"]))
+        kinds = {Path(e).suffix.lower() for e in self.entries if e != "[Content_Types].xml"} - {""}
+        self.assertEqual(listed, kinds)
+        self.assertNotIn(package.OTHER, self.entries["[Content_Types].xml"])
+
 
     def test_the_icon_is_a_png_of_at_least_128_pixels_and_the_manifest_names_it(self):
         icon = self.entries["extension/images/icon.png"]
@@ -116,6 +142,51 @@ class ThePackage(unittest.TestCase):
         self.assertEqual(made[0], made[1])
         with zipfile.ZipFile(io.BytesIO(made[0])) as vsix:
             self.assertIsNone(vsix.testzip())
+
+
+class TheQBuddyInside(unittest.TestCase):
+    """QBuddy as it comes in the package, unpacked as VS Code unpacks it: each file with the mode the package gives
+    it."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.folder = Path(tempfile.mkdtemp(prefix="qbuddy-unpacked-"))
+        out = cls.folder / "qbuddy.vsix"
+        with unittest.mock.patch("sys.argv", ["package.py", str(out)]), unittest.mock.patch("sys.stdout", io.StringIO()):
+            package.main()
+        with zipfile.ZipFile(out) as vsix:
+            cls.modes = {i.filename: (i.external_attr >> 16) & 0o7777 for i in vsix.infolist()}
+            for info in vsix.infolist():
+                vsix.extract(info, cls.folder / "unpacked")
+                os.chmod(cls.folder / "unpacked" / info.filename, (info.external_attr >> 16) & 0o777 or 0o644)
+        cls.inside = cls.folder / "unpacked" / "extension" / "qbuddy"
+
+    @classmethod
+    def tearDownClass(cls):
+        shutil.rmtree(cls.folder, ignore_errors=True)
+
+    def test_the_launcher_alone_may_be_run(self):
+        self.assertEqual({name for name, mode in self.modes.items() if mode & 0o111}, {"extension/qbuddy/bin/qbuddy"})
+        self.assertEqual(self.modes["extension/qbuddy/bin/qbuddy"], 0o755)
+        self.assertEqual({mode for name, mode in self.modes.items() if name != "extension/qbuddy/bin/qbuddy"}, {0o644})
+
+    def test_it_runs_and_names_the_same_sandbox_image_as_the_checkout(self):
+        def named(launcher):
+            done = subprocess.run([str(launcher), "image", "name"], capture_output=True, text=True, timeout=60)
+            self.assertEqual(done.returncode, 0, done.stderr)
+            return done.stdout.strip()
+        self.assertEqual(named(self.inside / "bin" / "qbuddy"), named(EXTENSION.parents[1] / "bin" / "qbuddy"))
+
+    def test_it_looks_for_zunde_at_home_and_where_qbuddy_zunde_names(self):
+        def checkout(**environment):
+            done = subprocess.run(["python3", "-I", "-c", "import sys; sys.path.insert(0, sys.argv[1]); "
+                                   "from qbuddy import zunde; print(zunde.checkout())", str(self.inside / "host")],
+                                  capture_output=True, text=True,
+                                  env={**os.environ, "HOME": str(self.folder), "QBUDDY_ZUNDE": "", **environment})
+            self.assertEqual(done.returncode, 0, done.stderr)
+            return done.stdout.strip()
+        self.assertEqual(checkout(), str(self.folder / "zunde"))
+        self.assertEqual(checkout(QBUDDY_ZUNDE=str(self.folder / "elsewhere")), str(self.folder / "elsewhere"))
 
 
 if __name__ == "__main__":

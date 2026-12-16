@@ -1,7 +1,7 @@
 // Drives a headless Firefox through WebDriver BiDi, with Node's own WebSocket: nothing to download. Used by
 // tests/test_in_firefox.py, which starts JupyterLab with QBuddy's extension and a real watch.
 //
-//   node test/in_firefox.mjs URL OUT.json SCREENSHOT.png [edit|job]
+//   node test/in_firefox.mjs URL OUT.json SCREENSHOT.png [edit|job|tour|start]
 //
 // It opens URL (a notebook in JupyterLab), waits for QBuddy's marks in its cells, opens QBuddy's panel, hovers over a
 // mark, and writes what it found to OUT.json: the marks, the panel's text, the tooltip's text and any errors the page
@@ -9,7 +9,11 @@
 // checked, presses Apply the edit in QBuddy's panel, and then Undo in the notice that follows, noting the notebook's
 // second cell as JupyterLab shows it after each. With `job`, it presses Run on the device in the code, above the line
 // where the program is made, answers the question that follows Not now, answers it again from QBuddy's panel with Send
-// to IBM, and notes what is said of the job, in the code and elsewhere, until it is measured. QBUDDY_FIREFOX names Firefox, QBUDDY_FIREFOX_PROFILE a profile folder of the test's own, never the
+// to IBM, and notes what is said of the job, in the code and elsewhere, until it is measured. With `tour`, it waits
+// for QBuddy's panel to list every lesson's findings, and takes a second picture with the mark's tooltip shown: the
+// README's (assets/tour.png). With `start`, on a machine a stand-in says is not set up, it presses Get started in the
+// notice that says so, then each step's button in QBuddy's panel, noting what the panel says after each, and takes
+// its picture of Get started as it is first shown. QBUDDY_FIREFOX names Firefox, QBUDDY_FIREFOX_PROFILE a profile folder of the test's own, never the
 // developer's.
 
 import { spawn } from 'node:child_process';
@@ -82,6 +86,10 @@ async function main() {
   };
 
   await call('browsingContext.navigate', { context, url, wait: 'complete' });
+  if (process.argv[5] === 'start') {
+    await aStart(evaluate, waitFor, call, context);
+    return;
+  }
   await waitFor("document.querySelector('.jp-Notebook .jp-Cell .cm-content')", 60000, 'the notebook is shown');
   // A program compiled for its device, as the job's is, has no finding to mark.
   if (process.argv[5] !== 'job' &&
@@ -117,6 +125,7 @@ async function main() {
   if (!process.argv[5]) await aGoal(evaluate, waitFor, call, context);
   if (process.argv[5] === 'edit') await anEdit(evaluate, waitFor);
   if (process.argv[5] === 'job') await aJob(evaluate, waitFor, call, context);
+  if (process.argv[5] === 'tour') await aTour(evaluate, waitFor, call, context);
   // What the watch said of commands, answers and jobs, as the server keeps it: to say why, when a step was not done.
   found.events = JSON.parse(await evaluate(`fetch('/qbuddy/events?project=proj&after=0').then((r) => r.json())
     .then((said) => JSON.stringify(said.events.filter((e) => ['command', 'answer', 'job', 'failed'].includes(e.event))
@@ -135,6 +144,89 @@ async function main() {
   })()`));
   const image = await call('browsingContext.captureScreenshot', { context });
   fs.writeFileSync(shot, Buffer.from(image.data, 'base64'));
+}
+
+// The tour, as the README shows it: QBuddy's panel open beside the lesson, and the mark's tooltip over it.
+async function aTour(evaluate, waitFor, call, context) {
+  const tour = found.tour = {};
+  // The panel, once it has every lesson's findings: those it says, said again until they stop changing.
+  let before = '';
+  for (let tries = 0; tries < 40; tries += 1) {
+    const now = await evaluate("document.getElementById('qbuddy-panel').innerText");
+    if (now === before && now.includes('idle gaps')) break;
+    before = now;
+    await sleep(500);
+  }
+  found.panel = await evaluate("document.getElementById('qbuddy-panel').innerText");
+  const box = JSON.parse(await evaluate(`JSON.stringify(document.querySelector('.jp-Notebook .cm-lintRange')
+    .getBoundingClientRect())`));
+  await call('input.performActions', { context, actions: [{ type: 'pointer', id: 'mouse', actions: [
+    { type: 'pointerMove', x: Math.round(box.x + Math.min(box.width / 2, 40)), y: Math.round(box.y + box.height / 2) },
+    { type: 'pause', duration: 800 }] }] });
+  if (await waitFor("document.querySelector('.cm-tooltip-lint')", 5000, "the lesson's tooltip is shown")) {
+    tour.tooltip = await evaluate("document.querySelector('.cm-tooltip-lint').innerText");
+    const image = await call('browsingContext.captureScreenshot', { context });
+    fs.writeFileSync(shot.replace(/\.png$/, '-hover.png'), Buffer.from(image.data, 'base64'));
+  }
+  await call('input.performActions', { context, actions: [{ type: 'pointer', id: 'mouse', actions: [
+    { type: 'pointerMove', x: 5, y: 5 }] }] });
+}
+
+// Get started, from the notice that QBuddy is not set up to the tour's first lesson open.
+async function aStart(evaluate, waitFor, call, context) {
+  const start = found.start = { notices: [] };
+  const section = "document.querySelector('#qbuddy-panel .qbuddy-start')";
+  const done = "JSON.stringify([...document.querySelectorAll('#qbuddy-panel .qbuddy-start ol > li')]" +
+    ".map((li) => li.classList.contains('done')))";
+  const notices = async () => {
+    const now = JSON.parse(await evaluate("JSON.stringify([...document.querySelectorAll('.Toastify__toast')]" +
+      '.map((t) => t.innerText))'));
+    for (const notice of now) if (!start.notices.includes(notice)) start.notices.push(notice);
+  };
+  const press = (selector) => evaluate(`document.querySelector('${selector}').click()`);
+  const getStarted = "[...document.querySelectorAll('.Toastify__toast button')].find((b) => b.innerText.includes('Get started'))";
+  if (await waitFor(getStarted, 60000, 'a notice says QBuddy is not set up')) {
+    start.notice = await evaluate(`${getStarted}.closest('.Toastify__toast').innerText`);
+    await evaluate(`${getStarted}.click()`);
+  }
+  if (!(await waitFor(`${section} && ${section}.offsetWidth > 0`, 15000, 'Get started is shown in the panel'))) return;
+  start.before = await evaluate(`${section}.innerText`);
+  start.done_before = JSON.parse(await evaluate(done));
+  const image = await call('browsingContext.captureScreenshot', { context });
+  fs.writeFileSync(shot, Buffer.from(image.data, 'base64'));
+
+  await press('#qbuddy-panel [data-do="install"]');
+  await waitFor("[...document.querySelectorAll('.lm-TabBar-tabLabel')].some((t) => t.innerText === 'QBuddy: install')",
+    20000, 'a terminal named QBuddy: install is open');
+  start.tabs = await evaluate("[...document.querySelectorAll('.lm-TabBar-tabLabel')].map((t) => t.innerText).join('\\n')");
+  await notices();
+  // The stand-in plays the command run once it is typed: the panel checks again by itself.
+  await waitFor("document.querySelector('#qbuddy-panel .qbuddy-start ol > li.done')", 30000,
+    'the first step is ticked by itself');
+  start.done_installed = JSON.parse(await evaluate(done));
+  await notices();
+
+  await press('#qbuddy-panel [data-do="build"]');
+  if (await waitFor(`${section}.innerText.includes('Building: STEP')`, 15000, 'the build says how it goes')) {
+    start.building = await evaluate(`${section}.innerText`);
+  }
+  await waitFor(`document.querySelectorAll('#qbuddy-panel .qbuddy-start ol > li.done').length === 2`, 30000,
+    'the second step is ticked');
+  start.done_built = JSON.parse(await evaluate(done));
+  await waitFor("[...document.querySelectorAll('.Toastify__toast')].some((t) => t.innerText.includes('sandbox is built'))",
+    10000, 'a notice says the sandbox is built');
+  await notices();
+
+  await press('#qbuddy-panel [data-do="tour"]');
+  const lesson = "[...window.jupyterapp.shell.widgets('main')].find((w) => w.context && " +
+    "w.context.path.startsWith('qbuddy-tour/'))";
+  if (await waitFor(lesson, 30000, "the tour's first lesson is open")) {
+    start.opened = await evaluate(`${lesson}.context.path`);
+  }
+  await waitFor(`document.querySelectorAll('#qbuddy-panel .qbuddy-start ol > li.done').length === 3`, 10000,
+    'the third step is ticked');
+  start.done_toured = JSON.parse(await evaluate(done));
+  start.after = await evaluate(`${section} ? ${section}.innerText : null`);
 }
 
 // The notebook's second cell, as JupyterLab holds it: its text, and how many outputs it has.

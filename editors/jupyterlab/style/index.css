@@ -80,3 +80,21 @@
 .qbuddy-goal-form .qb-rank-table th:last-child, .qbuddy-goal-form .qb-rank-table td:last-child { text-align: right;
   white-space: nowrap; }
 .qbuddy-goal-form code { font-family: var(--jp-code-font-family); }
+
+/* Get started: three steps, each ticked when it is done. */
+.qbuddy-panel .qbuddy-start { border: 1px solid var(--jp-brand-color2); border-radius: 4px; padding: 4px 10px 8px; margin: 8px 0 12px;
+  background: var(--jp-layout-color2); }
+.qbuddy-panel .qbuddy-start h2 { margin-top: 8px; }
+.qbuddy-panel .qbuddy-start ol { list-style: none; padding: 0; margin: 8px 0; }
+.qbuddy-panel .qbuddy-start li { padding: 4px 0 6px 26px; position: relative; }
+.qbuddy-panel .qbuddy-start li h3 { margin: 4px 0 2px; }
+.qbuddy-panel .qbuddy-start li p { margin: 2px 0 4px; }
+.qbuddy-panel .qbuddy-start .tick { position: absolute; left: 0; width: 18px; height: 18px; border-radius: 50%;
+  border: 1px solid var(--jp-border-color1); text-align: center; line-height: 18px; font-size: 11px; }
+.qbuddy-panel .qbuddy-start li.done .tick { background: var(--jp-success-color1); border-color: var(--jp-success-color1);
+  color: var(--jp-ui-inverse-font-color1); }
+.qbuddy-panel .qbuddy-start li.done p, .qbuddy-panel .qbuddy-start li.done h3 { color: var(--jp-ui-font-color2); }
+.qbuddy-panel .qbuddy-start pre { white-space: pre-wrap; overflow-wrap: anywhere; margin: 6px 0; }
+.qbuddy-panel .qbuddy-start button[disabled] { opacity: 0.5; cursor: default; }
+.qbuddy-panel .qbuddy-start .error { color: var(--jp-error-color1); }
+.qbuddy-panel .qbuddy-start summary { cursor: pointer; color: var(--jp-ui-font-color2); }

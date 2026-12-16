@@ -11,10 +11,17 @@ links to other files of the repository are made links to them on GitHub, since t
 of its own. A link to a file this checkout does not hold stops the packing: a package is made from a checkout of the
 public repository, so that every link it holds leads somewhere. The icon is QBuddy's logo (assets/logo.svg), at 256 pixels.
 The same files make the same package.
+
+QBuddy itself comes inside the package, in its folder `qbuddy/`: the launcher, the host service, the worker and the
+recipe of its image, what zunde's gateway is given, the companion's instructions and the tour, as the checkout holds
+them (its files that git does not ignore), so that the extension runs the QBuddy it was made with. The launcher keeps
+its mode, which VS Code keeps when it installs the package. The mark `qbuddy/.bundled` says that it came this way:
+such a QBuddy has no checkout of zunde's beside it, and looks for one at ~/zunde.
 """
 import json
 import posixpath
 import re
+import subprocess
 import sys
 import zipfile
 from pathlib import Path
@@ -22,9 +29,18 @@ from xml.sax.saxutils import escape, quoteattr
 
 HERE = Path(__file__).resolve().parent
 REPOSITORY = HERE.parents[1]
-FILES = ["package.json", "extension.js", "lib/model.js", "lib/present.js", "lib/goalform.js"]
+FILES = ["package.json", "extension.js", "lib/model.js", "lib/present.js", "lib/goalform.js", "lib/install.js",
+         "walkthrough/machine.md", "walkthrough/image.md", "walkthrough/more.md"]
+PICTURES = {"images/tour.png": "assets/tour.png"}   # in the package: from the repository
 TYPES = {".json": "application/json", ".js": "application/javascript", ".md": "text/markdown", ".png": "image/png",
-         ".txt": "text/plain", ".vsixmanifest": "text/xml"}
+         ".txt": "text/plain", ".vsixmanifest": "text/xml", ".py": "text/x-python", ".mjs": "application/javascript",
+         ".toml": "application/toml", ".yaml": "text/yaml", ".ipynb": "application/x-ipynb+json", ".sh": "text/x-sh",
+         ".svg": "image/svg+xml", ".csv": "text/csv", ".gz": "application/gzip", ".zip": "application/zip"}
+OTHER = "application/octet-stream"   # the type of any other kind of file
+BUNDLE = ["bin/qbuddy", "LICENSE", "host/qbuddy", "worker/qbuddy_worker", "sandbox", "zunde", "companion", "tour"]
+BUNDLED = "extension/qbuddy"     # where QBuddy is in the package
+MARK = (".bundled", "QBuddy, as it came inside an editor's extension. Its checkout of zunde is looked for at ~/zunde, "
+                    "or wherever QBUDDY_ZUNDE names.\n")
 WHEN = (2026, 12, 14, 0, 0, 0)   # every file's time, so that the same files make the same package
 BRANCH = "main"                  # the links lead to the files as they are on the repository's main branch
 LINK = re.compile(r"(!?\[[^\]]*\]\()([^)\s]+)(\))")
@@ -109,22 +125,48 @@ def manifest(package):
 """
 
 
+def bundle():
+    """QBuddy's files to bundle, by their paths in the checkout, in order: those under BUNDLE that git does not
+    ignore, without Python's caches."""
+    listed = subprocess.run(["git", "-C", str(REPOSITORY), "ls-files", "--cached", "--others", "--exclude-standard",
+                             "-z", "--", *BUNDLE], capture_output=True, check=True).stdout.decode().split("\0")
+    return sorted({name for name in listed if name and "__pycache__" not in name.split("/")
+                   and not name.endswith(".pyc") and (REPOSITORY / name).is_file()})
+
+
+def executable(path):
+    """Whether the entry PATH of the package is a file of the checkout's that its owner may run."""
+    if not path.startswith(BUNDLED + "/"):
+        return False
+    source = REPOSITORY / path[len(BUNDLED) + 1:]
+    return source.is_file() and bool(source.stat().st_mode & 0o100)
+
+
+def content_types(paths):
+    """The package's list of content types: one for each kind of file in it."""
+    kinds = sorted({posixpath.splitext(p)[1].lower() for p in paths} - {""})
+    types = "".join(f'<Default Extension="{suffix}" ContentType="{TYPES.get(suffix, OTHER)}"/>' for suffix in kinds)
+    return ('<?xml version="1.0" encoding="utf-8"?>\n<Types xmlns='
+            f'"http://schemas.openxmlformats.org/package/2006/content-types">{types}</Types>\n')
+
+
 def contents(package):
     """Each entry of the package, by its path in it, in order."""
-    types = "".join(f'<Default Extension="{suffix}" ContentType="{kind}"/>' for suffix, kind in TYPES.items())
     readme = absolute_links((HERE / "README.md").read_text(), REPOSITORY,
                             HERE.relative_to(REPOSITORY).as_posix(), web(package))
-    files = {
-        "[Content_Types].xml": '<?xml version="1.0" encoding="utf-8"?>\n<Types xmlns='
-                               f'"http://schemas.openxmlformats.org/package/2006/content-types">{types}</Types>\n',
-        "extension.vsixmanifest": manifest(package),
-    }
+    files = {"[Content_Types].xml": None, "extension.vsixmanifest": manifest(package)}
     for name in FILES:
         files[f"extension/{name}"] = (HERE / name).read_bytes()
     if package.get("icon"):
         files[f"extension/{package['icon']}"] = (HERE / package["icon"]).read_bytes()
+    for name, source in PICTURES.items():
+        files[f"extension/{name}"] = (REPOSITORY / source).read_bytes()
     files["extension/README.md"] = readme
     files["extension/LICENSE.txt"] = (REPOSITORY / "LICENSE").read_bytes()
+    for name in bundle():
+        files[f"{BUNDLED}/{name}"] = (REPOSITORY / name).read_bytes()
+    files[f"{BUNDLED}/{MARK[0]}"] = MARK[1]
+    files["[Content_Types].xml"] = content_types([path for path in files if path != "[Content_Types].xml"])
     return files
 
 
@@ -136,7 +178,7 @@ def main():
         for path, data in entries.items():
             entry = zipfile.ZipInfo(path, WHEN)
             entry.compress_type = zipfile.ZIP_DEFLATED
-            entry.external_attr = 0o644 << 16
+            entry.external_attr = (0o100755 if executable(path) else 0o100644) << 16
             vsix.writestr(entry, data)
     print(out)
 

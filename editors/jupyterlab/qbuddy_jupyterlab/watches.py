@@ -4,6 +4,8 @@ It runs in the Jupyter server's process and imports nothing of Jupyter's, so tha
 
 - A project is the nearest folder, at or above an open file and inside the folder JupyterLab serves, with a
   `qbuddy.toml`, as VS Code's extension watches a folder of the workspace with one.
+- `qbuddy` is, in order: c.QBuddy.command, QBUDDY_COMMAND, the QBuddy that came with this package (launcher.py), or
+  the one on the server's PATH.
 - The watch is started as VS Code starts it: `qbuddy watch FOLDER`, with `--hardware` if the developer turned hardware
   on, with QBUDDY_EDITOR=jupyterlab, and with QBUDDY_TELEMETRY=off if they turned QBuddy's telemetry off.
 - Its events are kept in order, numbered, for each page to read from where it is, as long as it is open.
@@ -24,6 +26,8 @@ import signal
 import subprocess
 import threading
 import time
+
+from . import launcher
 
 FILE = "qbuddy.toml"
 IDLE_S = 600                 # a watch no page has asked about for this long is stopped
@@ -100,7 +104,7 @@ class Watch:
     """One `qbuddy watch` of one project, and the events it has printed."""
 
     def __init__(self, command, folder, project, hardware, telemetry, run):
-        self.command = command
+        self.command = command           # a list: the command, and what it is given before QBuddy's own arguments
         self.folder = folder
         self.project = project
         self.hardware = hardware
@@ -119,7 +123,7 @@ class Watch:
         self.process = None
 
     def start(self):
-        args = [self.command, "watch", self.folder] + (["--hardware"] if self.hardware else [])
+        args = [*self.command, "watch", self.folder] + (["--hardware"] if self.hardware else [])
         env = dict(os.environ, QBUDDY_EDITOR="jupyterlab")
         if not self.telemetry:
             env["QBUDDY_TELEMETRY"] = "off"
@@ -128,7 +132,7 @@ class Watch:
                                             stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
                                             encoding="utf-8", errors="replace", bufsize=1)
         except OSError as error:
-            self._end("failed", f"{self.command} could not be started ({error.strerror or error}). Set "
+            self._end("failed", f"{self.command[0]} could not be started ({error.strerror or error}). Set "
                                 f"{COMMAND_VARIABLE}, or c.QBuddy.command, to the qbuddy command, such as "
                                 "~/qbuddy/bin/qbuddy.")
             return
@@ -274,7 +278,11 @@ class Watches:
         self.runs = 0
 
     def command(self):
-        return self.chosen or os.environ.get(COMMAND_VARIABLE) or shutil.which("qbuddy") or "qbuddy"
+        """The command that runs QBuddy, as a list."""
+        named = self.chosen or os.environ.get(COMMAND_VARIABLE)
+        if named:
+            return [named]
+        return launcher.command() or [shutil.which("qbuddy") or "qbuddy"]
 
     def ensure(self, path, hardware, telemetry, again=False):
         """The watch of the project PATH is in, started if it is not running: with HARDWARE and TELEMETRY as the
@@ -314,7 +322,7 @@ class Watches:
 
     def _qbuddy(self, *args):
         try:
-            done = subprocess.run([self.command(), *args], capture_output=True, text=True, timeout=COMMAND_WAIT_S,
+            done = subprocess.run([*self.command(), *args], capture_output=True, text=True, timeout=COMMAND_WAIT_S,
                                   env=dict(os.environ, QBUDDY_EDITOR="jupyterlab"))
         except (OSError, subprocess.TimeoutExpired) as error:
             return None, str(error)
@@ -350,7 +358,7 @@ class Watches:
         if not isinstance(changes, dict) or not isinstance(digest, str) or not GOAL_DIGEST.match(digest):
             raise WatchError("a goal is written as changes, with the digest of the file the form read")
         try:
-            done = subprocess.run([self.command(), "goal", watch.folder, "--set", json.dumps(changes), "--digest", digest],
+            done = subprocess.run([*self.command(), "goal", watch.folder, "--set", json.dumps(changes), "--digest", digest],
                                   capture_output=True, text=True, timeout=COMMAND_WAIT_S,
                                   env=dict(os.environ, QBUDDY_EDITOR="jupyterlab"))
         except (OSError, subprocess.TimeoutExpired) as error:

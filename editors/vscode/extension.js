@@ -15,6 +15,7 @@ const path = require('path');
 const { Model, IN_FLIGHT, ENDED_WITHOUT } = require('./lib/model');
 const present = require('./lib/present');
 const goalform = require('./lib/goalform');
+const install = require('./lib/install');
 
 const LINKED = ['qbuddy.apply', 'qbuddy.dismiss', 'qbuddy.showMore'];
 const sessions = new Map();   // folder -> Session
@@ -37,6 +38,13 @@ const goalView = { folder: null, mode: 'goal', described: null, why: null, dirty
 const cardsInfo = { model: null, hardware: null };  // what `qbuddy model` and `qbuddy hardware` printed
 const candidates = new Map(); // folder with no qbuddy.toml -> what `qbuddy goal` found: Qiskit programs to set up for
 const looked = new Set();     // the folders looked in for Qiskit programs
+const WALKTHROUGH = 'qbuddy.qbuddy#getStarted';
+let bundled = null;           // the launcher of the QBuddy that came with the extension, or of the checkout it is run from
+let terminalPath = null;      // what the extension adds to the integrated terminals' environment
+let installing = null;        // the terminal QBuddy typed the command that installs Podman and OpenShell into
+let building = null;          // the build of the sandbox's image, while it runs
+let offered = false;          // whether getting started was offered, after a watch could not start
+let memory = null;            // what VS Code keeps for the extension: whether this machine was found ready
 let remembered = null;        // the workspace's memento: the folders the developer said "Not now" for
 const notNowHere = new Set();
 const SEND = 'Send to IBM';
@@ -47,8 +55,31 @@ function expandHome(command) {
   return command.startsWith('~/') ? path.join(os.homedir(), command.slice(2)) : command;
 }
 
+// The qbuddy command: the setting's, if it names one; else the QBuddy that came with the extension.
 function qbuddyCommand() {
-  return expandHome(vscode.workspace.getConfiguration('qbuddy').get('command') || 'qbuddy');
+  const chosen = vscode.workspace.getConfiguration('qbuddy').get('command');
+  return chosen ? expandHome(chosen) : (bundled || 'qbuddy');
+}
+
+// The QBuddy that came with the extension, in its folder qbuddy/; or, for the extension run from a checkout of
+// QBuddy's (editors/vscode), that checkout's.
+function findBundled(extensionPath) {
+  if (!extensionPath) return null;
+  const inside = path.join(extensionPath, 'qbuddy', 'bin', 'qbuddy');
+  if (fs.existsSync(inside)) return inside;
+  const checkout = path.resolve(extensionPath, '..', '..');
+  return fs.existsSync(path.join(checkout, 'host', 'qbuddy', 'cli.py')) ? path.join(checkout, 'bin', 'qbuddy') : null;
+}
+
+// The integrated terminals find the qbuddy the extension runs, when it is the one that came with it: so that
+// `qbuddy key model` and the rest can be typed there.
+function putOnPath() {
+  if (!terminalPath) return;
+  terminalPath.clear();
+  if (bundled && !vscode.workspace.getConfiguration('qbuddy').get('command')) {
+    terminalPath.description = 'Puts qbuddy, as it came with the QBuddy extension, on the PATH';
+    terminalPath.prepend('PATH', path.dirname(bundled) + path.delimiter);
+  }
 }
 
 // The environment for qbuddy: QBuddy's telemetry is off when VS Code's is, or when the developer turns QBuddy's off.
@@ -85,9 +116,10 @@ class Session {
     child.on('error', (error) => {
       this.model.state = 'failed';
       this.model.why = `${command} could not be started (${error.message}). Set "qbuddy.command" to the qbuddy ` +
-        'command, such as ~/qbuddy/bin/qbuddy.';
+        'command, such as ~/qbuddy/bin/qbuddy, or leave it empty for the QBuddy that came with the extension.';
       log(`QBuddy: ${this.model.why}\n`);
       schedule();
+      offerSetup();
     });
     child.stdout.setEncoding('utf8');
     child.stdout.on('data', (chunk) => this.read(chunk));
@@ -102,6 +134,7 @@ class Session {
         // It ended before it was asked to: what it said last is why, such as a folder watched already.
         this.model.state = 'failed';
         this.model.why = this.said.replace(/^qbuddy: /, '') || `qbuddy watch ended with ${code}`;
+        offerSetup();
       } else if (this.model.state !== 'failed') {
         this.model.state = 'stopped';
       }
@@ -830,6 +863,136 @@ function qbuddyRun(args) {
   });
 }
 
+// ---------------------------------------------------------------- getting started, from the walkthrough
+
+// What `qbuddy doctor` says of this machine; the walkthrough's steps are marked done from it. With SHOW, each check
+// is written to QBuddy's output too.
+async function examine(show) {
+  const done = await qbuddyRun(['doctor', '--json']);
+  let said = null;
+  try { said = JSON.parse(done.stdout); } catch (error) { said = null; }
+  if (said && !Array.isArray(said.checks)) said = null;
+  const ready = install.readiness(said);
+  for (const [part, value] of Object.entries(ready)) {
+    try {
+      Promise.resolve(vscode.commands.executeCommand('setContext', `qbuddy.ready.${part}`, value)).catch(() => {});
+    } catch (error) { /* a context VS Code did not take leaves its step as it was */ }
+  }
+  if (said && ready.readings && memory) memory.update('readyForReadings', true);
+  if (show) {
+    log(`QBuddy: what this machine has of what QBuddy needs\n${(said ? install.lines(said)
+      : [`  ${done.error || 'qbuddy doctor said nothing QBuddy could read'}`, done.stderr.trim()]).join('\n')}\n`);
+    if (output && output.show) output.show(true);
+  }
+  return said;
+}
+
+async function checkMachine() {
+  const said = await examine(true);
+  const ready = install.readiness(said);
+  if (!said) {
+    vscode.window.showWarningMessage(`QBuddy could not check this machine with ${qbuddyCommand()}: its output says why.`);
+  } else if (!ready.machine) {
+    const choice = await vscode.window.showInformationMessage('This machine needs Podman and OpenShell for QBuddy\'s ' +
+      'sandbox.', 'Install them');
+    if (choice) installMachine();
+  } else if (!ready.image) {
+    const choice = await vscode.window.showInformationMessage('QBuddy\'s sandbox is not built yet.', 'Build it');
+    if (choice) buildImage();
+  } else {
+    vscode.window.showInformationMessage('QBuddy is ready to read your programs.' + (ready.cards && ready.jobs ? ''
+      : ` For ${[ready.cards ? null : 'cards', ready.jobs ? null : 'jobs on IBM\'s hardware'].filter(Boolean)
+        .join(' and ')}, QBuddy's output says what is still needed.`));
+  }
+}
+
+// The command that installs what the machine lacks, typed into a terminal and not run: the developer reads it, and
+// presses Enter, and gives their password to sudo there.
+async function installMachine() {
+  const said = await examine(true);
+  const command = install.machineCommand(said);
+  if (!command.text) {
+    vscode.window.showInformationMessage(`QBuddy: ${command.why}`);
+    return;
+  }
+  if (installing) installing.dispose();
+  installing = vscode.window.createTerminal({ name: 'QBuddy: install' });
+  installing.show();
+  installing.sendText(command.text, false);
+  const choice = await vscode.window.showInformationMessage('QBuddy typed the command that installs what this ' +
+    'machine lacks into a terminal. Read it, press Enter there, and give your password when sudo asks.', 'Check again');
+  if (choice) checkMachine();
+}
+
+// QBuddy's sandbox image, built with a notice that shows how far it has got and can stop it.
+function buildImage() {
+  if (building) return building;
+  building = (async () => {
+    const said = await examine(false);
+    if (!install.readiness(said).machine) {
+      const choice = await vscode.window.showWarningMessage('QBuddy\'s sandbox is built with Podman, for OpenShell: ' +
+        'install them first.', 'Install them');
+      if (choice) installMachine();
+      return;
+    }
+    const ended = await vscode.window.withProgress({ location: vscode.ProgressLocation.Notification,
+      title: 'QBuddy: building its sandbox, once', cancellable: true }, (progress, token) => new Promise((resolve) => {
+      log(`QBuddy: ${qbuddyCommand()} image build\n`);
+      const child = childProcess.spawn(qbuddyCommand(), ['image', 'build'], { env: qbuddyEnv() });
+      token.onCancellationRequested(() => child.kill('SIGTERM'));
+      const each = (chunk) => {
+        const text = String(chunk);
+        log(text);
+        const last = text.split('\n').map((line) => line.trim()).filter(Boolean).pop();
+        if (last) progress.report({ message: last.slice(0, 80) });
+      };
+      child.stdout.on('data', each);
+      child.stderr.on('data', each);
+      child.on('error', (error) => resolve({ why: error.message }));
+      child.on('exit', (code, signal) => resolve({ code, signal }));
+    }));
+    if (install.readiness(await examine(false)).image) {
+      stopAll().then(startAll);
+      const choice = await vscode.window.showInformationMessage('QBuddy\'s sandbox is built: QBuddy can read your ' +
+        'programs.', 'Open the tour');
+      if (choice) openTour();
+    } else {
+      vscode.window.showWarningMessage(`QBuddy's sandbox was not built${ended.why ? ` (${ended.why})` : ''}: ` +
+        'QBuddy\'s output says why.');
+    }
+  })().finally(() => { building = null; });
+  return building;
+}
+
+// The tour that came with QBuddy, copied to ~/qbuddy-tour the first time, and opened.
+async function openTour() {
+  const root = bundled ? path.dirname(path.dirname(bundled)) : null;
+  const source = root && path.join(root, 'tour');
+  if (!source || !fs.existsSync(path.join(source, 'qbuddy.toml'))) {
+    vscode.window.showWarningMessage('QBuddy: the tour is not where the extension looked for it. It is in QBuddy\'s ' +
+      'repository on GitHub, in tour/.');
+    return;
+  }
+  const target = path.join(os.homedir(), 'qbuddy-tour');
+  if (!fs.existsSync(target)) fs.cpSync(source, target, { recursive: true });
+  await vscode.commands.executeCommand('vscode.openFolder', vscode.Uri.file(target),
+    { forceNewWindow: (vscode.workspace.workspaceFolders || []).length > 0 });
+}
+
+function openWalkthrough() {
+  return vscode.commands.executeCommand('workbench.action.openWalkthrough', WALKTHROUGH, false);
+}
+
+// After a watch could not start: if the machine is not ready, getting started is offered, once.
+async function offerSetup() {
+  if (offered || ending) return;
+  offered = true;
+  const said = await examine(false);
+  if (!said || install.readiness(said).readings) return;
+  const choice = await vscode.window.showWarningMessage('QBuddy is not set up on this machine yet.', 'Get started');
+  if (choice) openWalkthrough();
+}
+
 function jsonLines(text) {
   const found = [];
   for (const line of String(text || '').split('\n')) {
@@ -978,6 +1141,11 @@ function activate(context) {
   goalStatus = vscode.window.createStatusBarItem(vscode.StatusBarAlignment.Right, 101);
   goalStatus.command = 'qbuddy.editGoal';
   remembered = context.workspaceState || null;
+  memory = context.globalState || null;
+  offered = false;
+  bundled = findBundled(context.extensionPath);
+  terminalPath = context.environmentVariableCollection || null;
+  putOnPath();
   context.subscriptions.push(output, diagnostics, status, goalStatus);
   const selector = [{ scheme: 'file', language: 'python' }, { scheme: 'vscode-notebook-cell', language: 'python' }];
   lensesChanged = new vscode.EventEmitter();
@@ -1007,16 +1175,32 @@ function activate(context) {
     vscode.commands.registerCommand('qbuddy.editGoal', () => openGoal(null, null)),
     vscode.commands.registerCommand('qbuddy.setUp', () => setUp()),
     vscode.commands.registerCommand('qbuddy.cardsAndHardware', () => { loadCardsInfo(); showPanel(null, null, 'cards'); }),
+    vscode.commands.registerCommand('qbuddy.getStarted', () => openWalkthrough()),
+    vscode.commands.registerCommand('qbuddy.install.check', () => checkMachine()),
+    vscode.commands.registerCommand('qbuddy.install.machine', () => installMachine()),
+    vscode.commands.registerCommand('qbuddy.install.image', () => buildImage()),
+    vscode.commands.registerCommand('qbuddy.install.tour', () => openTour()),
+    vscode.window.onDidCloseTerminal((terminal) => {
+      if (terminal === installing) {
+        installing = null;
+        examine(false);
+      }
+    }),
     vscode.workspace.onDidChangeWorkspaceFolders(() => startAll()),
     vscode.env.onDidChangeTelemetryEnabled(() => stopAll().then(startAll)),
     vscode.workspace.onDidChangeConfiguration((change) => {
-      if (change.affectsConfiguration('qbuddy')) stopAll().then(startAll);
+      if (change.affectsConfiguration('qbuddy')) {
+        putOnPath();
+        stopAll().then(startAll);
+      }
     }),
     vscode.workspace.onDidOpenTextDocument(() => schedule()),
     vscode.workspace.onDidOpenNotebookDocument(() => schedule()),
     vscode.workspace.onDidSaveTextDocument(() => schedule()),
   );
   startAll();
+  // Until this machine is found ready, the walkthrough's steps are checked as the extension starts.
+  if (memory && !memory.get('readyForReadings')) examine(false);
 }
 
 // VS Code disposes the output, the underlines and the status bar item as soon as this returns, while the watches
