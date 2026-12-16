@@ -1,0 +1,13 @@
+# Python writes these when the host service or its tests run.
+__pycache__/
+editors/vscode/*.vsix
+
+# The telemetry server's deploy settings name your Cloudflare database; wrangler keeps its own state.
+server/telemetry/wrangler.toml
+server/telemetry/.wrangler/
+editors/jupyterlab/node_modules/
+editors/jupyterlab/lib/
+editors/jupyterlab/qbuddy_jupyterlab/labextension/
+editors/jupyterlab/*.whl
+editors/jupyterlab/tsconfig.tsbuildinfo
+.ipynb_checkpoints/

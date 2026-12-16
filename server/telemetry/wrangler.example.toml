@@ -1,0 +1,15 @@
+# Copy to wrangler.toml (which git leaves out: it names your Cloudflare account's database) and put in it the
+# database_id that `npx wrangler d1 create qbuddy-telemetry` prints. README.md says the rest.
+name = "qbuddy-telemetry"
+main = "worker.js"
+compatibility_date = "2026-12-01"
+workers_dev = true
+
+[[d1_databases]]
+binding = "DB"
+database_name = "qbuddy-telemetry"
+database_id = "the id that wrangler d1 create printed"
+
+# No logs of the requests: the Worker keeps nothing of them but the events it takes.
+[observability]
+enabled = false

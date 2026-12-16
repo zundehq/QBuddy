@@ -1,0 +1,9 @@
+#!/usr/bin/env bash
+# Starts QBuddy's host service from this checkout.
+#
+# Python is run isolated (-I): nothing is read from the current folder, the
+# environment's PYTHON* variables or the user's site packages, so a file in
+# the developer's project cannot stand in for one of QBuddy's.
+set -euo pipefail
+HERE="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/.." && pwd)"
+exec python3 -I -c 'import sys; sys.path.insert(0, sys.argv.pop(1)); from qbuddy.cli import main; sys.exit(main(sys.argv[1:]))' "$HERE/host" "$@"

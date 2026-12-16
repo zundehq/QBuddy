@@ -1,0 +1,89 @@
+# QBuddy for JupyterLab
+
+QBuddy's findings, cards and jobs beside your Qiskit code, in JupyterLab 4.5 and later: in notebooks' cells and in
+Python files.
+
+Open a notebook or a Python file from a folder with a `qbuddy.toml`, and the extension starts `qbuddy watch FOLDER`
+on the Jupyter server and shows what it says where you work:
+
+- **A mark** at each finding that matters, in the cell, on the line where the program is made, or on the code a card
+  would change. A correctness finding (the program IBM would refuse) is an error; the rest are information.
+- **A tooltip** on the mark, with QBuddy's one line about the finding and, once its card is written, the card's short
+  version: the edit in one line, QBuddy's own check of it, and **Apply**, **Show more** and **Dismiss**.
+- **A panel** in the right sidebar (the beaker), with every finding, the whole of the chosen card, the day's spend
+  on cards, and the project's jobs and accuracy.
+
+The words, and what is shown when, are VS Code's: the two extensions share the code that follows the watch's events
+and says them (`editors/vscode/lib`). The extension decides nothing itself. **Apply** sends `yes CARD` to the watch,
+which writes the checked edit through zunde; **Dismiss** sends `dismiss CARD`.
+
+**An edit QBuddy wrote can be undone:** from the notice that says it was written, or with **QBuddy: Undo an edit
+QBuddy wrote…**, the same way as in VS Code.
+
+**Notebooks and their outputs.** JupyterLab saves a notebook by itself every two minutes, with its outputs. A card's
+edit, or its undo, is made again on the notebook as it is now, as long as its cells still hold the code the edit was
+checked on, and outputs saved since are kept. If the open notebook has changes not saved, and only its outputs or
+kernel details changed, the extension saves it before answering, as JupyterLab would itself. If its code changed,
+it asks you to save or revert it first: QBuddy's edit is to the file as saved. After QBuddy writes, an open copy of the
+file is reloaded to show it.
+
+## Jobs on IBM's hardware
+
+With the **Hardware** setting on (Settings → Settings Editor → QBuddy), the watch runs with `--hardware`. Above the
+line where each program is made, in its cell or its Python file, a row says what can be done there, as VS Code's lenses
+do: **Run on DEVICE…**, then the offer waiting for your answer, the job while it is at IBM, and its last result beside
+the prediction. The panel lists the same for every program. **Run on DEVICE…** asks QBuddy for an offer; if QBuddy is still
+getting the figures IBM reports for the device now, or predicting the program under them, it says so, and offers the
+job as soon as it has. The offer is a question with QBuddy's own figures: what the job should use of your own IBM
+plan, the ceiling at which IBM stops it, and what that costs. **Send to IBM** sends it; **Don't send** declines it;
+**Not now** leaves it in the panel to answer later. Nothing is sent without your yes. Once the job is measured, a
+notice says what it measured against what was predicted and the QPU time it used, and the panel keeps it, with the
+project's accuracy. IBM's job ids are not shown.
+
+## Cards are asked for by themselves, up to a daily limit
+
+With a daily limit set, every finding that matters gets a card, while the day's cards cost less than the limit. Set it
+with **QBuddy: Set the daily limit for cards…**, or in a terminal with `qbuddy cards --daily-usd 1.00` (0 turns cards
+off). **QBuddy itself charges nothing.** What cards cost is what your model provider bills your own key for the model
+that writes them, and the limit caps it.
+
+## Installing it
+
+The extension is a Python package that holds both of its parts: the server's, which runs the watches, and the page's,
+built. Build it, then install it into the Python environment JupyterLab runs from:
+
+    cd ~/qbuddy/editors/jupyterlab
+    npm ci
+    PATH=/path/to/jupyterlab/env/bin:$PATH npm run build   # `jupyter labextension build`, from JupyterLab itself
+    python3 -I package.py                                    # writes qbuddy_jupyterlab-0.1.0-py3-none-any.whl
+    /path/to/jupyterlab/env/bin/pip install qbuddy_jupyterlab-0.1.0-py3-none-any.whl
+
+`jupyter labextension list` then lists `qbuddy-jupyterlab`, and `jupyter server extension list` lists
+`qbuddy_jupyterlab`. Restart JupyterLab.
+
+If you have no JupyterLab yet, an environment of its own will do:
+
+    python3 -m venv ~/.cache/qbuddy/jupyterlab-venv
+    ~/.cache/qbuddy/jupyterlab-venv/bin/pip install 'jupyterlab>=4.5,<5'
+    ~/.cache/qbuddy/jupyterlab-venv/bin/jupyter lab ~/qbuddy/circuits
+
+The server's part starts `qbuddy` from, in order: `c.QBuddy.command` in a Jupyter server config file, the
+`QBUDDY_COMMAND` environment variable, or your `PATH` (`ln -s ~/qbuddy/bin/qbuddy ~/.local/bin/qbuddy`). It answers
+only through the Jupyter server's own login, and starts a watch only for a folder inside what the server serves.
+
+**A watch stops** when you choose **QBuddy: Stop**, when no page has asked about it for ten minutes (opening a file of
+the project starts it again), and when the Jupyter server stops. If the server dies without a word, the watch sees its
+standard input close, and stops and takes its sandbox down. **QBuddy: Restart** starts each watch again; so does a
+change to a setting.
+
+## Telemetry
+
+QBuddy sends anonymous telemetry, on by default: counts, timings, versions and kinds, never code, file names, card
+text, IBM ids or keys. It is off when QBuddy's **Telemetry** setting is unticked (Settings → Settings Editor →
+QBuddy), and after `qbuddy telemetry off`. About once an hour, a watch sends it to QBuddy's telemetry server.
+[TELEMETRY.md](../../TELEMETRY.md) lists every event and field sent, and every way to turn it off.
+
+## Tests
+
+    python3 -I tests/test_watches.py        # the server's part, against a stand-in qbuddy
+    npm test                                 # where a mark goes, with CodeMirror's own lint, headless

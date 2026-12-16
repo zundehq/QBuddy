@@ -1,0 +1,442 @@
+'use strict';
+// How an item is shown: the hover's short card, and the panel's whole card; and how a job is: the question that
+// sends it, its state, and what it measured beside what was predicted. QBuddy's own words (the headline, the check)
+// and the model's (the card's fields) are both escaped: the only links are the ones made here. What a job's question
+// says is QBuddy's own figures, never a card's text.
+
+const NAMES = { correctness: 'Correctness', size: 'Size', idle: 'Idle time', light_cone: 'Light cone', cost: 'Cost' };
+const FIELDS = [
+  ['saw', 'What QBuddy saw'], ['change', 'The change'], ['effect', 'What it should do'],
+  ['evidence', 'Evidence'], ['cost', 'What the change costs to run'], ['risk', 'What could go wrong'],
+];
+
+// Who is paid for a card, said wherever money is shown: the provider of the model that writes it, as the watch names
+// it, on the developer's own key; or no one, for a model served on the developer's own machine (the watch's
+// ON_THIS_MACHINE, decision 0023). QBuddy itself charges nothing. Running a program on IBM's hardware is apart: it
+// uses the developer's IBM plan.
+const ON_THIS_MACHINE = 'no one: the model runs on this machine';
+
+function whoIsPaid(provider) {
+  const name = typeof provider === 'string' && provider.trim() ? provider.trim() : 'your model provider';
+  if (name === ON_THIS_MACHINE) {
+    return 'Cards are written by a model served on this machine: no one is paid for them. QBuddy itself charges nothing.';
+  }
+  return `Cards are billed by ${name} to your own API key, for the model that writes them. QBuddy itself charges nothing.`;
+}
+
+// Today's spend on cards, and the limit: the status bar's line and the panel's.
+function moneyLine(spend) {
+  if (!spend) return '';
+  return `Today's cards: $${spend.spent.toFixed(2)}` + (spend.limit ? ` of $${spend.limit.toFixed(2)}` : '');
+}
+
+function escapeMarkdown(text) {
+  return String(text == null ? '' : text).replace(/[\\`*_{}[\]()#+\-.!|<>~&:]/g, '\\$&').replace(/\s*\r?\n\s*/g, ' ');
+}
+
+function escapeHtml(text) {
+  const named = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' };
+  return String(text == null ? '' : text).replace(/[&<>"']/g, (c) => named[c]);
+}
+
+function analyserName(analyser) {
+  return NAMES[analyser] || String(analyser || 'Finding');
+}
+
+function headline(item) {
+  return (item.card && item.card.headline) || item.finding.headline || item.finding.says || item.kind || 'A finding';
+}
+
+// finding: nothing asked yet; writing: the model is writing the card; written; failed.
+function stage(item) {
+  if (!item.card) return 'finding';
+  if (item.card.standing === 'asked') return 'writing';
+  if (item.card.standing === 'written') return 'written';
+  return 'failed';
+}
+
+function canApply(item) {
+  return Boolean(item.proposal && ['proposed', 'undone'].includes(item.proposal.standing) && !item.proposal.answered);
+}
+
+function shorten(text, most) {
+  return text.length <= most ? text : text.slice(0, most - 1) + '…';
+}
+
+// The card's edit in one line: the words that differ, widened to whole words; or how many lines it changes.
+function editLine(cardText) {
+  if (!cardText || typeof cardText.old !== 'string' || typeof cardText.new !== 'string') return null;
+  const before = cardText.old.replace(/\s+$/, '');
+  const after = cardText.new.replace(/\s+$/, '');
+  const linesBefore = before.split('\n').length;
+  const linesAfter = after.split('\n').length;
+  if (linesBefore > 1 || linesAfter > 1) {
+    if (after === '') return `removes ${linesBefore} lines`;
+    if (before === '') return `adds ${linesAfter} lines`;
+    return `replaces ${linesBefore} line${linesBefore === 1 ? '' : 's'} with ${linesAfter}`;
+  }
+  let start = 0;
+  while (start < before.length && start < after.length && before[start] === after[start]) start += 1;
+  let endBefore = before.length;
+  let endAfter = after.length;
+  while (endBefore > start && endAfter > start && before[endBefore - 1] === after[endAfter - 1]) {
+    endBefore -= 1;
+    endAfter -= 1;
+  }
+  const word = /[\w.=]/;
+  while (start > 0 && word.test(before[start - 1])) start -= 1;
+  while (endBefore < before.length && word.test(before[endBefore])) {
+    endBefore += 1;
+    endAfter += 1;
+  }
+  const from = shorten(before.slice(start, endBefore).trim(), 60);
+  const to = shorten(after.slice(start, endAfter).trim(), 60);
+  if (!from && !to) return null;
+  if (!from) return `adds ${to}`;
+  if (!to) return `removes ${from}`;
+  return `${from} → ${to}`;
+}
+
+// The edit that a yes writes, in one line, from QBuddy's own diff of it: the card's text is only the model's
+// word. Before the edit is checked, there is no diff, and nothing is said.
+function diffLine(diff) {
+  if (typeof diff !== 'string') return null;
+  const removed = [];
+  const added = [];
+  for (const line of diff.split('\n')) {
+    if (line.startsWith('---') || line.startsWith('+++')) continue;
+    if (line.startsWith('-')) removed.push(line.slice(1));
+    else if (line.startsWith('+')) added.push(line.slice(1));
+  }
+  if (!removed.length && !added.length) return null;
+  return editLine({ old: removed.join('\n'), new: added.join('\n') });
+}
+
+// QBuddy's own check of the edit, in one line.
+function checkLine(proposal) {
+  if (!proposal) return null;
+  if (proposal.answered === 'yes' && ['proposed', 'undone'].includes(proposal.standing)) return 'Writing the edit…';
+  if (proposal.answered === 'undo' && proposal.standing === 'applied') return 'Putting the file back as it was…';
+  switch (proposal.standing) {
+    case 'checking': return 'Checking the edit in the sandbox…';
+    case 'not_proposed': return `QBuddy did not propose this edit: ${proposal.why || 'it could not be checked'}`;
+    case 'applying': return 'Writing the edit…';
+    case 'applied': return 'QBuddy wrote this edit';
+    case 'undoing': return 'Putting the file back as it was…';
+    case 'undone': return 'Undone: the file is as it was before the edit. Apply writes the edit again';
+    case 'refused': return `Not written: ${proposal.why || ''}`;
+    case 'declined': return 'You said no to this edit';
+    case 'void': return 'The code has moved on; this edit no longer applies';
+    case 'proposed': {
+      const evidence = Array.isArray(proposal.evidence) ? proposal.evidence : [];
+      const parts = [];
+      const same = evidence.find((e) => e && e.analyser === 'equivalence');
+      if (same && same.equivalent === true && same.strength === 'proven') parts.push('✓ Proven the same');
+      else if (same && same.equivalent === false) parts.push('✗ Not the same program');
+      else parts.push('Not shown to be the same');
+      const noise = evidence.find((e) => e && e.analyser === 'noise');
+      const read = noise && /fidelity to the ideal outcomes ([0-9.]+) before, ([0-9.]+) after/.exec(noise.says || '');
+      if (read) parts.push(`fidelity ${read[1]} → ${read[2]} (simulated)`);
+      return parts.join(' · ');
+    }
+    default:
+      return null;
+  }
+}
+
+// The hover's markdown. LINKS holds the command links for this item: {apply, more, dismiss}. With WITHHEADLINE
+// false the headline is left out, for an editor that shows it already as the underline's message.
+function hover(item, links, limitReached, withHeadline = true) {
+  const title = `**QBuddy · ${escapeMarkdown(analyserName(item.analyser))}**`;
+  const lines = [withHeadline ? `${title} — ${escapeMarkdown(headline(item))}` : title];
+  const now = stage(item);
+  if (now === 'finding' && limitReached) lines.push('_The daily limit on cards is reached: no card is being written._');
+  if (now === 'writing') lines.push('_QBuddy is writing a card…_');
+  if (now === 'failed') lines.push('_The card could not be written._');
+  if (now === 'written') {
+    const text = item.card.card_text || {};
+    if (text.short) lines.push(escapeMarkdown(text.short));
+    const edit = item.proposal ? diffLine(item.proposal.diff) : null;
+    if (edit) lines.push('`' + edit.replace(/`/g, "'") + '`');
+    const check = checkLine(item.proposal);
+    if (check) lines.push(escapeMarkdown(check));
+  }
+  const actions = [];
+  if (canApply(item)) actions.push(`[Apply](${links.apply})`);
+  if (now === 'written') actions.push(`[Show more](${links.more})`);
+  if (item.card && now !== 'writing') actions.push(`[Dismiss](${links.dismiss})`);
+  if (actions.length) lines.push(actions.join(' · '));
+  return lines.join('\n\n');
+}
+
+function placeName(where) {
+  if (!where) return '';
+  return where.cell === null ? `${where.file}:${where.line}` : `${where.file}, cell ${where.cell}, line ${where.line}`;
+}
+
+// ------------------------------------------------------------------ jobs
+
+function seconds(value) {
+  if (typeof value !== 'number' || !isFinite(value)) return '?';
+  return value >= 10 || Number.isInteger(value) ? String(Math.round(value * 10) / 10) : value.toFixed(1);
+}
+
+function fidelity(value) {
+  return typeof value === 'number' && isFinite(value) ? value.toFixed(3) : '?';
+}
+
+// "2026-12-14T17:17:35Z" as "14 Dec 2026, 17:17 UTC".
+function when(iso) {
+  const date = new Date(String(iso || ''));
+  if (isNaN(date.getTime())) return String(iso || 'an unknown time');
+  const months = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+  const two = (n) => String(n).padStart(2, '0');
+  return `${date.getUTCDate()} ${months[date.getUTCMonth()]} ${date.getUTCFullYear()}, ` +
+    `${two(date.getUTCHours())}:${two(date.getUTCMinutes())} UTC`;
+}
+
+// Which figures a prediction was made under, in words.
+function figuresPhrase(figures, device) {
+  const source = figures && (figures.source || figures);
+  if (source === 'reported') {
+    return `the figures IBM reported for ${device || 'the device'}` +
+      (figures.last_update_date ? `, last updated ${when(figures.last_update_date)}` : '');
+  }
+  if (source === 'snapshot') {
+    return 'the figures of the fake device in qiskit-ibm-runtime' +
+      (figures.last_update_date ? `, from ${when(figures.last_update_date).split(',')[0]}` : '');
+  }
+  return null;
+}
+
+// What QBuddy predicted for a job's program: each item's fidelity, or why it was not predicted.
+function predictedLine(predicted) {
+  if (!Array.isArray(predicted) || !predicted.length) return null;
+  const said = predicted.slice(0, 3).map((item) => (typeof item.fidelity === 'number'
+    ? `${predicted.length > 1 ? `item ${item.item}: ` : ''}fidelity ${fidelity(item.fidelity)}` +
+      (item.method ? ` (${item.method === 'exact' ? 'computed exactly' : `${item.method} error model`})` : '')
+    : `${predicted.length > 1 ? `item ${item.item}: ` : ''}not predicted`));
+  return said.join('; ') + (predicted.length > 3 ? `; and ${predicted.length - 3} more` : '');
+}
+
+// The question that sends a job, as a modal dialog asks it: {message, detail}. Only QBuddy's own figures.
+function offerMessage(job, window) {
+  const device = job.device || 'the device';
+  const lines = [];
+  lines.push(`QPU time: about ${seconds(job.estimate_s)} s, from your own IBM plan. IBM stops the job at ` +
+    `${seconds(job.ceiling_s)} s, the ceiling, if it runs that long.`);
+  const predicted = predictedLine(job.predicted);
+  const under = figuresPhrase(job.predicted_figures, device);
+  lines.push(predicted ? `Predicted: ${predicted}${under ? `, under ${under}` : ''}.`
+    : 'QBuddy has no prediction for this program.');
+  if (predicted && job.predicted_figures && job.predicted_figures.source === 'snapshot') {
+    lines.push(`QBuddy did not have the figures IBM reports for ${device} now. The fake device's are older, and ` +
+      'predictions under them have been too good: the error measured about twice the predicted.');
+  }
+  if (typeof job.device_online === 'boolean' || typeof job.queue_length === 'number') {
+    lines.push(`${device}: ${job.device_online === false ? 'offline' : 'online'}` +
+      (typeof job.queue_length === 'number' ? `, ${job.queue_length} job${job.queue_length === 1 ? '' : 's'} waiting` : '') + '.');
+  }
+  const w = job.window || window;
+  if (w && typeof w.ceiling_s === 'number') {
+    lines.push(`Of the ${seconds(w.ceiling_s)} s of QPU time you allow QBuddy in 28 days: ${seconds(w.used_s)} s used, ` +
+      `${seconds(w.reserved_s)} s held for jobs whose final QPU time IBM has not given, ${seconds(w.left_s)} s left.`);
+  }
+  lines.push('QBuddy itself charges nothing.');
+  return { message: `Send ${job.entry || 'this program'} to IBM's ${device}?`, detail: lines.join('\n\n') };
+}
+
+// A job's state in a few words.
+function jobState(job) {
+  const why = job.why ? `: ${job.why}` : '';
+  switch (job.standing) {
+    case 'offered': return 'offered, waiting for your answer';
+    case 'submitting': return 'being sent to IBM';
+    case 'submitted': {
+      const status = String(job.status || '').toLowerCase();
+      if (status === 'queued') return 'queued at IBM';
+      if (status === 'running') return 'running at IBM';
+      return status ? `at IBM, ${status}` : 'sent to IBM';
+    }
+    case 'unsettled': return 'sent; QBuddy is asking IBM whether it has it';
+    case 'completed': return Array.isArray(job.compared) || job.measured ? 'completed' : 'completed; reading the results';
+    case 'failed': return `failed at IBM${why}`;
+    case 'cancelled': return `cancelled at IBM${why}`;
+    case 'not_submitted': return `not sent${why}`;
+    case 'declined': return 'you said no';
+    case 'void': return 'the code moved on; never sent';
+    default: return String(job.standing || 'unknown');
+  }
+}
+
+// What a job measured beside what was predicted, in one line; null before it is measured.
+function resultLine(job) {
+  const rows = Array.isArray(job.compared) ? job.compared : [];
+  if (rows.length) {
+    const row = rows[0];
+    const ratio = typeof row.error_ratio === 'number' ? `error ${row.error_ratio.toFixed(2)}× the predicted` : null;
+    return [`measured ${fidelity(row.measured)}`, `predicted ${fidelity(row.predicted)}`, ratio,
+      row.right ? 'right' : 'not right'].filter(Boolean).join(' · ') +
+      (rows.length > 1 ? ` (item ${row.item}; ${rows.length} items)` : '');
+  }
+  const measured = job.measured;
+  if (measured && measured.failed) return `results not read: ${measured.failed}`;
+  if (measured && Array.isArray(measured.items) && measured.items.length) {
+    return `measured ${fidelity(measured.items[0].fidelity)}; no prediction to compare it with`;
+  }
+  return null;
+}
+
+// What a notice says when a job is measured.
+function measuredNotice(job) {
+  const rows = Array.isArray(job.compared) ? job.compared : [];
+  const used = typeof job.usage_s === 'number' ? ` It used ${seconds(job.usage_s)} s of QPU time.` : '';
+  const head = `QBuddy: ${job.entry || 'the job'} on ${job.device || 'IBM'}`;
+  if (!rows.length) return `${head}: ${resultLine(job) || 'measured'}.${used}`;
+  const row = rows[0];
+  const ratio = typeof row.error_ratio === 'number' ? `${row.error_ratio.toFixed(2)}×` : 'an unknown multiple of';
+  return `${head} measured ${fidelity(row.measured)}, against ${fidelity(row.predicted)} predicted` +
+    (rows.length > 1 ? ` for item ${row.item} of ${rows.length}` : '') + `: the error was ${ratio} the predicted, ` +
+    (rows.every((r) => r.right) ? 'within' : 'outside') + ` QBuddy's factor of two.${used}`;
+}
+
+// The lenses at a program, each {title, act}: what can be done there (act 'answer' or 'run'), or the job's state;
+// and its last result (act 'show').
+function lenses(job, device, hardware, gettingFigures = false) {
+  const found = [];
+  const on = device || 'IBM';
+  if (job && job.standing === 'offered') {
+    found.push({ title: `$(question) Offered on ${on}: about ${seconds(job.estimate_s)} s · answer…`, act: 'answer' });
+  } else if (job && ['submitting', 'submitted', 'unsettled'].includes(job.standing)) {
+    found.push({ title: `$(sync~spin) ${jobState(job)}`, act: 'show' });
+  } else if (hardware && gettingFigures) {
+    found.push({ title: `$(sync~spin) Getting the figures IBM reports for ${on}, to predict under them…`, act: 'show' });
+  } else if (hardware) {
+    found.push({ title: `$(play) Run on ${on}…`, act: 'run' });
+  }
+  const line = job && job.standing === 'completed' && resultLine(job);
+  if (line) found.push({ title: `$(graph) Last on ${on}: ${line}`, act: 'show' });
+  return found;
+}
+
+// The project's prediction accuracy, in words: as filed with each job, and under the figures of when it was sent.
+function accuracyLine(accuracy) {
+  if (!accuracy || !accuracy.all || !accuracy.all.predictions) return null;
+  const part = (stat) => `${stat.right} of ${stat.predictions}` + (Array.isArray(stat.interval)
+    ? ` (95% interval ${Math.round(stat.interval[0] * 100)}% to ${Math.round(stat.interval[1] * 100)}%)` : '');
+  let line = `Predictions right: ${part(accuracy.all)} as filed with each job`;
+  if (accuracy.sent && accuracy.sent.all && accuracy.sent.all.predictions) {
+    line += `; ${part(accuracy.sent.all)} under the figures IBM reported when each job was sent`;
+  }
+  return line + '. Right is the measured error within a factor of two of the predicted.';
+}
+
+// The panel's jobs: those sent or still to answer, newest first. An offer declined, or void, never ran: it is left
+// out.
+function jobsHtml(jobs, accuracy, hardware) {
+  const said = accuracyLine(accuracy);
+  const rows = jobs.filter((job) => !['declined', 'void'].includes(job.standing)).slice(0, 30).map((job) => {
+    const name = escapeHtml(job.job);
+    const result = resultLine(job);
+    const under = figuresPhrase(job.predicted_figures || (job.compared && job.compared[0] && job.compared[0].figures),
+      job.device);
+    const buttons = job.standing === 'offered'
+      ? `<div class="actions"><button data-do="send" data-job="${name}">Send to IBM…</button>` +
+        `<button data-do="decline" data-job="${name}" class="secondary">Don't send</button></div>` : '';
+    return `<li class="job ${escapeHtml(job.standing || '')}"><span class="name">${escapeHtml(job.entry || 'A program')}</span>
+on ${escapeHtml(job.device || 'IBM')} · ${escapeHtml(jobState(job))}
+<span class="place">estimate ${escapeHtml(seconds(job.estimate_s))} s · ceiling ${escapeHtml(seconds(job.ceiling_s))} s` +
+      (typeof job.usage_s === 'number' ? ` · used ${escapeHtml(seconds(job.usage_s))} s` : '') + `</span>
+${result ? `<span class="result">${escapeHtml(result)}</span>` : ''}
+${under ? `<span class="place">predicted under ${escapeHtml(under)}</span>` : ''}${buttons}</li>`;
+  }).join('\n');
+  const empty = hardware ? 'No jobs yet. Use "Run on …" above a program to be offered one.'
+    : 'No jobs yet. Jobs are offered with QBuddy: Hardware on.';
+  return `<h2 id="jobs">Jobs on IBM's hardware</h2>
+${said ? `<p class="accuracy">${escapeHtml(said)}</p>` : ''}
+${rows ? `<ul class="jobs">${rows}</ul>` : `<p class="quiet">${escapeHtml(empty)}</p>`}
+<p class="quiet">Each job uses QPU time from your own IBM plan, and is sent only after your yes. QBuddy itself charges nothing.</p>`;
+}
+
+// The panel's content, with no page around it: every item, the whole of the one chosen, the project's jobs and the
+// day's spend. Everything in it is escaped, and each button says what it does in data-do. VS Code's panel shows it in
+// a page of its own (panelHtml), and JupyterLab's side panel as it is.
+function panelBody(items, chosen, spend, jobs = null) {
+  const rows = items.map((item) => {
+    const now = stage(item);
+    const mark = now === 'written' ? (canApply(item) ? 'edit' : 'card') : now;
+    return `<li class="${item.severity}${item.id === chosen ? ' chosen' : ''}" data-do="choose" data-item="${escapeHtml(item.id)}">
+<span class="name">${escapeHtml(analyserName(item.analyser))}</span> ${escapeHtml(headline(item))}
+<span class="place">${escapeHtml(placeName(item.where))} · ${escapeHtml(mark)}</span></li>`;
+  }).join('\n');
+  const item = items.find((i) => i.id === chosen) || items.find((i) => i.card && i.card.standing === 'written');
+  let whole = items.length ? '<p class="quiet">Choose a finding above to see all of it.</p>'
+    : '<p class="quiet">Nothing to show yet. Findings appear here as the code is read.</p>';
+  if (item) {
+    const text = (item.card && item.card.card_text) || {};
+    const fields = FIELDS.filter(([key]) => text[key]).map(([key, label]) =>
+      `<h3>${escapeHtml(label)}</h3><p>${escapeHtml(text[key])}</p>`).join('\n');
+    const proposal = item.proposal || {};
+    const evidence = (Array.isArray(proposal.evidence) ? proposal.evidence : [])
+      .filter((e) => e && e.says).map((e) => `<li>${escapeHtml(e.says)}</li>`).join('');
+    const card = item.card ? escapeHtml(item.card.card) : '';
+    whole = `<h2>${escapeHtml(analyserName(item.analyser))} · ${escapeHtml(headline(item))}</h2>
+<p class="place">${escapeHtml(placeName(item.where))}</p>
+${text.short ? `<p class="short">${escapeHtml(text.short)}</p>` : ''}
+${checkLine(item.proposal) ? `<p class="check">${escapeHtml(checkLine(item.proposal))}</p>` : ''}
+<div class="actions">
+${canApply(item) ? `<button data-do="apply" data-card="${card}">Apply the edit</button>` : ''}
+<button data-do="reveal" data-item="${escapeHtml(item.id)}">Go to the code</button>
+${item.card && stage(item) !== 'writing' ? `<button data-do="dismiss" data-card="${card}" class="secondary">Dismiss</button>` : ''}
+</div>
+${proposal.diff ? `<h3>The edit</h3><pre>${escapeHtml(proposal.diff)}</pre>` : ''}
+${evidence ? `<h3>QBuddy's check</h3><ul>${evidence}</ul>` : ''}
+${fields || `<p>${escapeHtml(item.finding.says || '')}</p>`}`;
+  }
+  const spent = spend ? `${moneyLine(spend)}. ${whoIsPaid(spend.provider)}` : '';
+  return `<ul class="items">${rows}</ul>
+<section>${whole}</section>
+${jobs ? `<section>${jobsHtml(jobs.list || [], jobs.accuracy, jobs.hardware)}</section>` : ''}
+<footer>${escapeHtml(spent)}</footer>`;
+}
+
+// The panel: every item, and the whole of the one chosen; and the project's jobs.
+function panelHtml(items, chosen, spend, nonce, cspSource, jobs = null, focus = null) {
+  return `<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src ${cspSource} 'nonce-${nonce}'; script-src 'nonce-${nonce}';">
+<style nonce="${nonce}">
+body { font-family: var(--vscode-font-family); color: var(--vscode-foreground); padding: 0 12px; }
+ul.items { list-style: none; padding: 0; margin: 0 0 16px; }
+ul.items li { padding: 6px 8px; border-left: 3px solid var(--vscode-editorInfo-foreground); cursor: pointer; margin: 2px 0; }
+ul.items li.error { border-left-color: var(--vscode-editorError-foreground); }
+ul.items li.chosen, ul.items li:hover { background: var(--vscode-list-hoverBackground); }
+.name { font-weight: 600; } .place, .quiet { color: var(--vscode-descriptionForeground); font-size: 0.9em; display: block; }
+.short { font-size: 1.05em; } .check { font-weight: 600; }
+pre { background: var(--vscode-textCodeBlock-background); padding: 8px; overflow-x: auto; }
+button { background: var(--vscode-button-background); color: var(--vscode-button-foreground); border: none; padding: 4px 10px; margin-right: 6px; cursor: pointer; }
+button.secondary { background: var(--vscode-button-secondaryBackground); color: var(--vscode-button-secondaryForeground); }
+footer { color: var(--vscode-descriptionForeground); font-size: 0.9em; margin: 16px 0; }
+ul.jobs { list-style: none; padding: 0; } ul.jobs li { padding: 6px 8px; margin: 2px 0; border-left: 3px solid var(--vscode-editorInfo-foreground); }
+ul.jobs li.offered { border-left-color: var(--vscode-editorWarning-foreground); }
+.result { display: block; font-weight: 600; } .accuracy { font-weight: 600; }
+</style></head><body>
+${panelBody(items, chosen, spend, jobs)}
+<script nonce="${nonce}">
+const vscode = acquireVsCodeApi();
+document.addEventListener('click', (e) => {
+  const target = e.target.closest('[data-do]');
+  if (target) vscode.postMessage({ do: target.dataset.do, card: target.dataset.card, item: target.dataset.item,
+    job: target.dataset.job });
+});
+${focus === 'jobs' ? "const jobs = document.getElementById('jobs'); if (jobs) jobs.scrollIntoView();" : ''}
+</script></body></html>`;
+}
+
+module.exports = {
+  NAMES, escapeMarkdown, escapeHtml, analyserName, headline, stage, canApply, editLine, diffLine, checkLine, hover,
+  placeName,
+  panelHtml, panelBody, whoIsPaid, moneyLine,
+  when, figuresPhrase, predictedLine, offerMessage, jobState, resultLine, measuredNotice, lenses, accuracyLine,
+  jobsHtml,
+};

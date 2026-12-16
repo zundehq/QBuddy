@@ -1,0 +1,96 @@
+{
+  "contract_version": 1,
+  "name": "write_card",
+  "description": "Writes this session's one card for the developer: what you saw, the change you propose, its predicted effect, the evidence for it, what it costs and what could go wrong, and, when the change is to the developer's code, the exact edit. Call it once, when the card is ready. It changes nothing in the developer's code: QBuddy checks the edit, and the developer decides.",
+  "arguments": {
+    "type": "object",
+    "properties": {
+      "card": {
+        "type": "string",
+        "description": "The card's name, exactly as the task gives it.",
+        "minLength": 20,
+        "maxLength": 20,
+        "pattern": "^[0-9a-f]*$"
+      },
+      "short": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 160,
+        "description": "One sentence for the developer to read first, at most 160 characters: what to change and why it matters. No number the task does not give."
+      },
+      "saw": {
+        "type": "string",
+        "description": "What you saw in the program, in the analysers' words and numbers.",
+        "minLength": 1,
+        "maxLength": 2000
+      },
+      "change": {
+        "type": "string",
+        "description": "The change you propose, as the developer would make it: the lines of code, and where.",
+        "minLength": 1,
+        "maxLength": 4000
+      },
+      "effect": {
+        "type": "string",
+        "description": "What the change is predicted to do, and how sure that is. Only numbers the task gives.",
+        "minLength": 1,
+        "maxLength": 1000
+      },
+      "evidence": {
+        "type": "string",
+        "description": "The evidence, quoted from the analysers, and how strong it is.",
+        "minLength": 1,
+        "maxLength": 2000
+      },
+      "cost": {
+        "type": "string",
+        "description": "What the change costs: time on hardware, simulation, the developer's work.",
+        "minLength": 1,
+        "maxLength": 500
+      },
+      "risk": {
+        "type": "string",
+        "description": "What could go wrong with the change.",
+        "minLength": 1,
+        "maxLength": 1000
+      },
+      "file": {
+        "type": "string",
+        "description": "The file the edit is in, as its path in the project, such as bell.py. Leave out, with old and new, if the change is not an edit to one file.",
+        "minLength": 1,
+        "maxLength": 1024
+      },
+      "old": {
+        "type": "string",
+        "description": "The exact text to replace, copied from the code as it is, without the line numbers: it must occur once in the file (in a notebook, once in its code cells).",
+        "minLength": 1,
+        "maxLength": 20000
+      },
+      "new": {
+        "type": "string",
+        "description": "The text to put in its place.",
+        "maxLength": 20000
+      }
+    },
+    "required": [
+      "card",
+      "short",
+      "saw",
+      "change",
+      "effect",
+      "evidence",
+      "cost",
+      "risk"
+    ],
+    "additionalProperties": false
+  },
+  "effect": true,
+  "untrusted_content": false,
+  "scope": "session",
+  "connector": {
+    "kind": "http",
+    "send": "http://127.0.0.1:PORT/send/write_card",
+    "verify": "http://127.0.0.1:PORT/verify/write_card",
+    "credential": "qbuddy_cards"
+  }
+}

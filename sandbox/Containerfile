@@ -1,0 +1,31 @@
+# QBuddy's sandbox image: what QBuddy's sandbox is made from.
+#
+# Python 3.13, Qiskit as sandbox/requirements.txt pins it, and QBuddy's
+# worker. The developer's code is not in it: the host service sends it in
+# once the sandbox runs. The sandbox has no way out (sandbox/policy.yaml), so
+# nothing here needs a network once the image is built.
+#
+# Built by `bin/qbuddy image build`, which names the image after a digest of
+# this file, the requirements and the worker.
+FROM docker.io/library/python:3.13-slim@sha256:e123d49d13f666b842ae2b925bf30703910481c67c89edc0a6b42e09d2b2168d
+
+# No byte code is written at run time (the packages are read-only in the
+# sandbox), and output is not held back.
+ENV PYTHONDONTWRITEBYTECODE=1 \
+    PYTHONUNBUFFERED=1 \
+    PIP_DISABLE_PIP_VERSION_CHECK=1 \
+    PIP_NO_CACHE_DIR=1
+
+COPY requirements.txt /tmp/requirements.txt
+RUN pip install --require-hashes --no-deps --only-binary=:all: -r /tmp/requirements.txt \
+ && rm /tmp/requirements.txt \
+ && python -c "import qiskit; print('qiskit', qiskit.__version__)"
+
+# The worker goes where Python finds it without a path of its own, so that
+# it runs with `python -I`, which reads nothing from the working folder.
+COPY worker/qbuddy_worker /usr/local/lib/python3.13/site-packages/qbuddy_worker
+RUN python -I -c "import qbuddy_worker" \
+ && mkdir -p /workspace && chown 1000:1000 /workspace
+
+USER 1000:1000
+WORKDIR /workspace

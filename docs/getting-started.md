@@ -1,0 +1,174 @@
+# Getting started with QBuddy
+
+QBuddy watches your Qiskit code and notebooks. On every save it builds the exact program your code makes and reads
+it: its size and depth on the device, gates that cannot change what you measure, time spent idle, the outcomes it
+should give, what it would cost. When a reading matters, it can ask a model to write a card: what it saw, a change,
+its predicted effect, the evidence, the cost and the risk. **It never changes your code, and never sends a job to IBM,
+unless you say yes.**
+
+This page is for someone who has not used it before. The [README](../README.md) explains how it is built.
+
+## What you need
+
+QBuddy 0.1 is tried on Linux only: Ubuntu 26.04 on x86-64.
+
+| For | You need |
+|---|---|
+| Readings | Python 3.11 or later; Podman 5; OpenShell 0.1.10 with its gateway service running; a kernel with Landlock (Ubuntu's has it) |
+| Cards and jobs, as well | zunde, the agent platform QBuddy runs on, checked out at commit `b362047` beside QBuddy; Rust, through rustup; Node.js; QBuddy's state folder on ext4, xfs or btrfs (`~/.local/share/qbuddy`) |
+| Cards | An API key from a model provider: Anthropic (the default) or OpenAI |
+| Jobs on IBM's hardware | An IBM Cloud API key, and the CRN of an IBM Quantum instance, such as one on the Open Plan |
+| An editor | VS Code 1.90 or later, or JupyterLab 4.5 or later; or none, in a terminal |
+
+## Installing it
+
+**1. Podman and OpenShell.** Podman from your distribution (`sudo apt install podman`). OpenShell 0.1.10 from its
+releases on GitHub, `ai-openshell/openshell`: download `openshell_0.1.10-1_amd64.deb`, check that its SHA-256 is the
+one in the release's file of checksums, install it, and start its gateway:
+
+    sha256sum openshell_0.1.10-1_amd64.deb             # the same as the release's file of checksums says
+    sudo apt install ./openshell_0.1.10-1_amd64.deb
+    systemctl --user enable --now openshell-gateway
+    openshell --version                                  # openshell 0.1.10
+
+**2. QBuddy's code**, and, for cards and jobs, zunde's beside it:
+
+    git clone https://github.com/zundehq/QBuddy.git ~/qbuddy
+    git clone https://github.com/zundehq/zunde.git ~/zunde     # for cards and jobs
+    git -C ~/zunde checkout b362047
+    mkdir -p ~/.local/bin && ln -s ~/qbuddy/bin/qbuddy ~/.local/bin/qbuddy
+
+Both repositories are private for now: their owner gives access. zunde can be elsewhere if `QBUDDY_ZUNDE` names it.
+QBuddy never changes it, and refuses a checkout that is not that commit, or that has changes.
+
+**3. QBuddy's sandbox image.** It is built from a Python image pinned by its digest, and packages pinned by their
+hashes. This takes a few minutes, once, and again only when QBuddy's image changes:
+
+    qbuddy image build
+
+**4. For cards and jobs: zunde's gateway, its session runner and its session image,** built from the checkout into
+`~/.cache/qbuddy`, with the Rust zunde names, 1.100.1. This takes several minutes, once:
+
+    rustup toolchain install 1.100.1 --profile minimal   # if rustup has not fetched it already
+    qbuddy zunde build
+
+## Your first reading
+
+QBuddy comes with three small programs to try it on, in `~/qbuddy/circuits`. In a terminal:
+
+    qbuddy watch ~/qbuddy/circuits
+
+It makes a sandbox for the folder and builds each program that `qbuddy.toml` names. Then it prints one JSON line for
+each thing it does ([docs/events.md](events.md) says what each means). Within a few seconds you will see a `reading`
+line for each analyser and each program. Change a file and save it: its new readings follow in about a second. Press
+Ctrl-C to stop; the sandbox is taken down.
+
+For your own project, add a `qbuddy.toml` to its folder:
+
+```toml
+[goal]
+device = "ibm_fez"     # the device you mean to run on
+accuracy = 0.05        # how close to the ideal is close enough; may be left out
+budget_resource_units = 1  # the QPU minutes one program may use, at most; may be left out
+want = "learn"         # or "apply"; may be left out
+
+[build]
+run = ["bell.py", "notebooks/vqe.ipynb"]   # the files whose programs QBuddy reads
+```
+
+QBuddy runs those files in its sandbox, with IBM replaced, to find the programs they make. Nothing you run there can
+reach the network. The accuracy and the budget are what the mitigation analyser chooses by: whether the device's noise
+can move a value further than the accuracy, and which of IBM's techniques fit the budget. The error-checks analyser
+reads the accuracy too: whether checks would bring a sampler's error, or how far the noise moves an estimator's value,
+under it. Change either, and each program is read
+again under the new goal.
+
+## In an editor
+
+**VS Code:** install the QBuddy extension, then open a folder with a `qbuddy.toml` and trust it. Findings are
+underlined in your code. Hover over one to see its card, with **Apply**, **Show more** and **Dismiss**. The status bar
+shows the day's spend on cards. The [extension's README](../editors/vscode/README.md) has the rest.
+
+**JupyterLab:** install the `qbuddy-jupyterlab` package into the Python environment JupyterLab runs from, and restart
+JupyterLab. Open a notebook or a file in a folder with a `qbuddy.toml`. Its marks and cards appear beside your code,
+and in QBuddy's panel. The [extension's README](../editors/jupyterlab/README.md) has the rest.
+
+Both editors start `qbuddy` from your `PATH`, which is why step 2 links it into `~/.local/bin`.
+
+## Cards
+
+A card is written by a model, on your key. Choose who writes them, give QBuddy the key, and set how much they may cost
+in a day:
+
+    qbuddy model                          # Anthropic's claude-opus-5-5, as QBuddy comes
+    qbuddy model openai --name MODEL --price IN OUT          # or an OpenAI model, at its prices a million tokens
+    qbuddy key model                      # type or paste the key; it is checked with the provider, then kept
+    qbuddy cards --daily-usd 1.00         # cards are asked for by themselves, while the day's cost is under $1
+
+The key is read from your keyboard, never from the command line. With Anthropic it must be an API key from the Claude
+Console. With no daily limit set, no card is asked for by itself. `qbuddy watch PROJECT --cards 3` asks for at most
+three in one watch, and `--no-cards` asks for none.
+
+QBuddy 0.1 writes cards with Anthropic's and OpenAI's models. `qbuddy model compatible URL --name MODEL` names a
+server that speaks OpenAI's API, such as Ollama, but no open-weights model has written a card in QBuddy's trials:
+on a machine with four CPU cores and no GPU, the one able to was too slow for the 300 s a card may take, and the ones
+fast enough did not call the tool that writes it. Such a server needs a context of at least 8,192 tokens.
+
+## Answering
+
+A card that proposes a change shows a diff: QBuddy's own, made from the card's edit, built in the sandbox and checked
+there before you see it.
+
+- **In VS Code or JupyterLab:** **Apply** writes it; **Dismiss** puts the card away.
+- **In a terminal,** type into the watch, on a line of its own:
+  - `yes CARD` writes the change;
+  - `no CARD` declines it;
+  - `dismiss CARD` puts the card away;
+  - `undo CARD` puts the file back as it was, if it has not changed since.
+
+**A change is written only if the file is still the one that was checked.** If you have edited it since, the yes is
+refused, and nothing is written.
+
+## Jobs on IBM's hardware
+
+    qbuddy key ibm                                   # your IBM Cloud API key, typed or pasted
+    qbuddy hardware --instance CRN --ceiling 120     # your instance, and at most 120 s of QPU time in any 28 days
+    qbuddy watch PROJECT --hardware
+
+In the watch, type `run bell.py` to be offered a job for the program `bell.py` makes. The offer comes with QBuddy's
+estimate of its QPU time, and a ceiling. `yes JOB` sends it, once. QBuddy then follows it until IBM is done, and reads
+its results in the sandbox, beside what it predicted. `qbuddy jobs PROJECT` lists the jobs.
+
+## What it costs
+
+- **QBuddy itself charges nothing.**
+- **A card costs what your model provider bills your key** for writing it. Anthropic's `claude-opus-5-5` wrote QBuddy's
+  first real cards for 4 to 10 cents each. The daily limit caps the total; a model you serve yourself costs nothing.
+- **Checking a card's change** runs on a simulator in QBuddy's sandbox, at no cost.
+- **A job uses QPU time from your IBM plan,** only after your yes, and never more than the ceiling you set for any
+  28 days. The Open Plan has about 10 minutes in each 28 days.
+
+How fast it is, measured on this machine, is in the [README](../README.md#three-speeds): a save's first reading in
+under a second at the median; a card in about 20 s.
+
+## What it never does
+
+- **It never changes your code without your yes,** and writes only the change you were shown.
+- **It never sends a job to IBM without your yes,** and never more than once for one yes.
+- **It never runs your code outside its sandbox,** which has no network and can write only to its own folders.
+- **It sends no code anywhere except the lines a card quotes,** 20 on each side of what it found, to the model provider
+  you chose, and, on your yes to a job, the program it runs, to IBM. A file whose name says it may hold a secret, such
+  as `.env`, is never sent into the sandbox, nor quoted.
+- **It never puts a key on a command line, in an environment variable, or in a sandbox.** Keys are kept in one file,
+  readable by your account alone, and zunde's gateway adds each to the calls it is for.
+- **Its telemetry carries no code, names, card text, IBM ids or keys:** only anonymous counts and timings. It is on by
+  default. `qbuddy telemetry off` turns it off for good; `DO_NOT_TRACK=1` turns it off while it is set; `qbuddy
+  telemetry show` shows what it would send ([TELEMETRY.md](../TELEMETRY.md)).
+
+How to report a vulnerability is in [SECURITY.md](../SECURITY.md).
+
+## When something goes wrong
+
+- `qbuddy watch` says on standard error which files it withholds, and why.
+- If a watch ends badly and leaves a sandbox behind, `qbuddy down` takes down every sandbox of QBuddy's.
+- `openshell sandbox list` shows the sandboxes there are; QBuddy's are named `qbuddy-…`.

@@ -1,0 +1,35 @@
+{
+  "contract_version": 1,
+  "name": "device_figures",
+  "description": "Asks IBM Quantum for the figures it reports for one device: each qubit's T1, T2 and readout error, and each gate's error and length, as last calibrated, or as they were before a time. The figures are kept by QBuddy and are not in the answer, which names their digest. Changes nothing at IBM. Called by QBuddy, with no model.",
+  "arguments": {
+    "type": "object",
+    "properties": {
+      "device": {
+        "type": "string",
+        "description": "The device, as IBM names it.",
+        "minLength": 1,
+        "maxLength": 64,
+        "pattern": "^[a-z0-9_]*$"
+      },
+      "before": {
+        "type": "string",
+        "description": "The figures as they were before this time, in ISO 8601 with its zone.",
+        "minLength": 20,
+        "maxLength": 40,
+        "pattern": "^[0-9TZ:.+-]*$"
+      }
+    },
+    "required": [
+      "device"
+    ],
+    "additionalProperties": false
+  },
+  "effect": false,
+  "untrusted_content": false,
+  "connector": {
+    "kind": "http",
+    "read": "http://127.0.0.1:PORT/read/device_figures",
+    "credential": "ibm_key"
+  }
+}

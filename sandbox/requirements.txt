@@ -1,0 +1,60 @@
+# What QBuddy's sandbox image installs, and nothing else: each package at one
+# release and one file, checked by its hash. `pip install --require-hashes
+# --no-deps` refuses anything that is not listed here exactly.
+#
+# These are the files for Linux on x86-64 and CPython 3.13, downloaded on
+# 13 December 2026 from the Python Package Index. Another machine needs files
+# of its own: see sandbox/README.md.
+#
+# Qiskit 2.6.3 and qiskit-ibm-runtime 0.52.1, and what those two need, without
+# their extras: the developer's code imports them, and the program builder
+# stands in for what reaches IBM (worker/qbuddy_worker/builder.py).
+#
+# Qiskit Aer 0.18.4, and psutil, which it needs: the slow analysers simulate
+# with it (worker/qbuddy_worker/slow/). Downloaded on 13 December 2026, with
+# the pins above; the files they share with the pins above are the same files.
+#
+# Qiskit Paulice 0.3 (Apache-2.0): the checks analyser finds error checks with
+# it (worker/qbuddy_worker/analysers/checks.py). It needs Qiskit, NumPy and
+# samplomatic, pinned above, and nothing else. Downloaded on 15 December 2026;
+# its hash is the one the Python Package Index lists for it.
+
+annotated-types==0.8.0 --hash=sha256:f072f4d804ea359e4eaf198b1af7a8b0943881a87f31bb764f8bf219bb9419e0
+antlr4-python3-runtime==4.13.2 --hash=sha256:fe3835eb8d33daece0e799090eda89719dbccee7aa39ef94eed3818cafa5a7e8
+certifi==2026.11.20 --hash=sha256:7422df25243767b9877031a2248cb14d09ddac9beee846f4cef3d5c9191d488f
+cffi==2.1.1 --hash=sha256:a931079504ecc49efed7744c476a5c343a92fabf66dec2db95edb1b2fdc770e2
+charset-normalizer==3.5.3 --hash=sha256:656b9744bac4493561d28b56d7d646afd7a8471254ef7004d849aa8368020037
+cryptography==51.0.1 --hash=sha256:17805e0fa1d90997b0841d4091e7f96b333af9ad5807f6dfee3ea2e630f5ed54
+dill==0.4.1 --hash=sha256:1e1ce33e978ae97fcfcff5638477032b801c46c7c65cf717f95fbc2248f79a9d
+ibm-cloud-sdk-core==3.28.2 --hash=sha256:9ea551afbd0f627709b8d8a67db4a41d9d16c713014c5a6b1ce1617fae29b2c5
+ibm-platform-services==0.77.2 --hash=sha256:71f71063db5f15fbb97b787d88633445a3576b6b7714ef1a5580896b49f9e8de
+ibm-quantum-schemas==0.13.20261016 --hash=sha256:5d957996e367baac8d74a3885a0bf6c3b0aefa5d943beed173a83db45619cf11
+idna==3.22 --hash=sha256:31a31af1332d71003834bba75d6ace36b5c68932a27e803d745d3fb0e78988e4
+numpy==2.5.5 --hash=sha256:824025655df929268bfe6b47ed91a00d14209a6f760847cf150be446829e1ce4
+openqasm3==1.0.2 --hash=sha256:e5fa81d67279bb17808bd4825c81b2a18a90f27a60e577c6cebb4f23b602b7e7
+orjson==3.13.0 --hash=sha256:cbed5f4c4b88d94bcc36115f4c3bb3aa25da1563a5c3328aa3acebce2b083040
+psutil==7.2.2 --hash=sha256:076a2d2f923fd4821644f5ba89f059523da90dc9014e85f8e45a5774ca5bc6f9
+pybase64==1.5.3 --hash=sha256:60b3d6ce69c4b4a0c533b9e65233405e30615664cb312eecccbea78b7e788348
+pycparser==3.12 --hash=sha256:a076f3f489b39b43ed13563a1dafe42447445bec2e294154ec5c57fcdda4c85e
+pydantic-core==2.50.5 --hash=sha256:cbfde3ad127786f1dea1a6cd89a5eb824a16203f24743ad2b4e07506f43bc844
+pydantic==2.14.4 --hash=sha256:653a2ad9f6d8858529c77c72717d0ea991d6c6837fe683246b2f4b2bbfc3fadc
+pyjwt==2.15.1 --hash=sha256:42d59d631f7768a1028a64c7ff581a9bf7519804daf91fc5b6c56e30eec5e193
+pyspnego==0.13.0 --hash=sha256:4a07cc2ad81db26518ba9e0103afd2564a99be51e3bf1b546d3a8095506fc53b
+python-dateutil==3.0.0 --hash=sha256:3c79630202e4152c6add678446984236efe4f57e84d8e892aab0637bab82e9fd
+qiskit-aer==0.18.4 --hash=sha256:ed331ecd1975db9e0712beeb4e10dd13cea743fdd82ae44eded65772b0f07599
+qiskit-ibm-runtime==0.52.1 --hash=sha256:cc0ac529a98a1aacbfa81dd4d473cda4590ee893ef203e22b46f3208896783d8
+qiskit-mitigation==0.1.1 --hash=sha256:a99c9a9b67a734675ff1f3a1cefdefe06507761b8771e87b1d10fcc9a812f7b0
+qiskit-paulice==0.3 --hash=sha256:edffefe2b1ec7f52e2f948e0df56e2a180510e6a5ad9484c7791c8efc496a541
+qiskit-qasm3-import==0.6.0 --hash=sha256:2109b65a6859bec4a51e7b61bd525365f298f67f19b3952bf602423c6d21d697
+qiskit==2.6.3 --hash=sha256:f7eb5f642918c9e0c71a637f468d5df66e6b4a442e500d8bf70f50606c9e9b81
+requests-ntlm==1.3.0 --hash=sha256:4c7534a7d0e482bb0928531d621be4b2c74ace437e88c5a357ceb7452d25a510
+requests==2.34.2 --hash=sha256:2a0d60c172f83ac6ab31e4554906c0f3b3588d37b5cb939b1c061f4907e278e0
+rustworkx==0.18.1 --hash=sha256:1ebd2441a51c68a784df8c62dc2e6f1a9f58c0eb1c2e21fd59776e08f55c0c0b
+samplomatic==0.21.0 --hash=sha256:1224b2ff916895c86adca6df7b03234b7dff5502089e6c404ac4e8ac42b110aa
+scipy==1.18.1 --hash=sha256:fdaf5ea890a6183d0565f51a61799d67081bd5b1cf03c5f4b3fd3732108625c9
+six==1.17.0 --hash=sha256:4721f391ed90541fddacab5acf947aa0d3dc7d27b2e1e8eda2be8970586c3274
+stevedore==5.10.0 --hash=sha256:47c48dc09e75933106c1bba0a7690eef3b5acecdb807df6d47cc40b2532fa927
+typing-extensions==4.16.0 --hash=sha256:481caa481374e813c1b176ada14e97f1f67a4539ce9cfeb3f350d78d6370c2e8
+typing-inspection==0.4.5 --hash=sha256:bc210535442b39e1bf2805e0c7a17dfd6a4ace760c84c7f7d16245d23a6b1c39
+tzdata==2026.6 --hash=sha256:0a10eec6e13ef16b627fabed9a5f2ba61a62b1c67f327305f4e7e412a70b4aec
+urllib3==2.8.0 --hash=sha256:0cf3cae568d36aa9576b28dfb35f11328f1cb974ca7647d9475ebb86c75ac6e3

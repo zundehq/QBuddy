@@ -1,0 +1,5 @@
+[goal]
+device = "ibm_fez"
+
+[build]
+run = ["bell.py", "ghz5.py", "mirror20.py"]

@@ -1,0 +1,60 @@
+{
+  "contract_version": 1,
+  "name": "submit_job",
+  "description": "Submits to IBM Quantum, once, the exact program a job names, after the developer has said yes to it: the program's bytes are those kept under the digest named, run on the device and calibration set named, and stopped by IBM at the ceiling of QPU time named. Nothing is sent unless the job fits the developer's ceiling for 28 days and what is left of the plan's allowance. Called by QBuddy, with no model.",
+  "arguments": {
+    "type": "object",
+    "properties": {
+      "job": {
+        "type": "string",
+        "description": "QBuddy's name for the job the developer said yes to.",
+        "minLength": 20,
+        "maxLength": 20,
+        "pattern": "^[0-9a-f]*$"
+      },
+      "program": {
+        "type": "string",
+        "description": "The SHA-256 of the program's bytes, as QBuddy's program store keeps them.",
+        "minLength": 64,
+        "maxLength": 64,
+        "pattern": "^[0-9a-f]*$"
+      },
+      "device": {
+        "type": "string",
+        "description": "The device, as IBM names it.",
+        "minLength": 5,
+        "maxLength": 64,
+        "pattern": "^[a-z0-9_]*$"
+      },
+      "calibration_set": {
+        "type": "string",
+        "description": "The calibration set the program was compiled for; empty for the device's default.",
+        "maxLength": 64,
+        "pattern": "^[A-Za-z0-9_-]*$"
+      },
+      "ceiling_seconds": {
+        "type": "integer",
+        "description": "The most QPU time the job may use, in seconds: its maximum execution time at IBM.",
+        "minimum": 1,
+        "maximum": 10800
+      }
+    },
+    "required": [
+      "job",
+      "program",
+      "device",
+      "calibration_set",
+      "ceiling_seconds"
+    ],
+    "additionalProperties": false
+  },
+  "effect": true,
+  "untrusted_content": false,
+  "scope": "tenant",
+  "connector": {
+    "kind": "http",
+    "send": "http://127.0.0.1:PORT/send/submit_job",
+    "verify": "http://127.0.0.1:PORT/verify/submit_job",
+    "credential": "ibm_key"
+  }
+}

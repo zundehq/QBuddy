@@ -1,0 +1,10 @@
+{
+  "name": "qbuddy-telemetry-server",
+  "private": true,
+  "description": "QBuddy's telemetry server: a Cloudflare Worker and its D1 database. No dependencies.",
+  "license": "Apache-2.0",
+  "type": "module",
+  "scripts": {
+    "test": "node --no-warnings --test test/worker.test.js"
+  }
+}

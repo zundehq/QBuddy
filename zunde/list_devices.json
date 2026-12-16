@@ -1,0 +1,17 @@
+{
+  "contract_version": 1,
+  "name": "list_devices",
+  "description": "Asks IBM Quantum which devices QBuddy's instance offers: each one's name, qubits, whether it is online, and how many jobs wait for it. Changes nothing at IBM. Called by QBuddy, with no model.",
+  "arguments": {
+    "type": "object",
+    "properties": {},
+    "additionalProperties": false
+  },
+  "effect": false,
+  "untrusted_content": false,
+  "connector": {
+    "kind": "http",
+    "read": "http://127.0.0.1:PORT/read/list_devices",
+    "credential": "ibm_key"
+  }
+}

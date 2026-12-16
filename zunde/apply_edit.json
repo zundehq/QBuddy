@@ -1,0 +1,46 @@
+{
+  "contract_version": 1,
+  "name": "apply_edit",
+  "description": "Writes the edit a card proposes into the developer's project, after the developer has said yes to it; or, after the developer has asked for it to be undone, puts the file back as it was before the edit. The file must have the digest named before, and is written with the bytes whose digest is named after: for an undo, the edit's two digests the other way round. Called by QBuddy, with no model.",
+  "arguments": {
+    "type": "object",
+    "properties": {
+      "card": {
+        "type": "string",
+        "description": "The card whose edit is written.",
+        "minLength": 20,
+        "maxLength": 20,
+        "pattern": "^[0-9a-f]*$"
+      },
+      "before": {
+        "type": "string",
+        "description": "The SHA-256 of the file as it must be now: as the card found it, or, for an undo, with the edit made.",
+        "minLength": 64,
+        "maxLength": 64,
+        "pattern": "^[0-9a-f]*$"
+      },
+      "after": {
+        "type": "string",
+        "description": "The SHA-256 of the file once written: with the edit made, or, for an undo, as the card found it.",
+        "minLength": 64,
+        "maxLength": 64,
+        "pattern": "^[0-9a-f]*$"
+      }
+    },
+    "required": [
+      "card",
+      "before",
+      "after"
+    ],
+    "additionalProperties": false
+  },
+  "effect": true,
+  "untrusted_content": false,
+  "scope": "session",
+  "connector": {
+    "kind": "http",
+    "send": "http://127.0.0.1:PORT/send/apply_edit",
+    "verify": "http://127.0.0.1:PORT/verify/apply_edit",
+    "credential": "qbuddy_edits"
+  }
+}

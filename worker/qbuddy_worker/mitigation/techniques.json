@@ -1,0 +1,1175 @@
+{
+ "about": "QBuddy's encoding of IBM's select-error-mitigation skill (decision 0024). Each condition is IBM's, word for word; each test is QBuddy's (mitigation/table.py). Copyright IBM; licensed under the Apache License 2.0.",
+ "source": {
+  "name": "IBM's select-error-mitigation skill",
+  "repository": "https://github.com/Qiskit/skills",
+  "release": "0.2.1",
+  "released": "2026-11-11",
+  "archive_sha256": "811a547821c4ff78d2e21759bee0c220967efbfd51324be4ccb7560833b50c69",
+  "read": "2026-12-15",
+  "license": "Apache-2.0"
+ },
+ "expires": "2027-03-15",
+ "techniques": [
+  {
+   "id": "no-mitigation",
+   "name": "No mitigation (baseline)",
+   "category": "baseline",
+   "primitives": [
+    "estimator",
+    "sampler",
+    "executor"
+   ],
+   "overhead_class": "none",
+   "estimate_bias": "not-applicable",
+   "resilience_level": 0,
+   "needs_package": null,
+   "executor_package": null,
+   "page": "skills/select-error-mitigation/no-mitigation.md",
+   "use_when": [
+    {
+     "says": "Researching or benchmarking raw hardware noise",
+     "test": null
+    },
+    {
+     "says": "Implementing custom error mitigation outside of Qiskit Runtime",
+     "test": null
+    },
+    {
+     "says": "Running on a statevector or density matrix simulator with no noise model",
+     "test": "false"
+    },
+    {
+     "says": "Establishing a baseline to measure the effect of a mitigation technique",
+     "test": null
+    }
+   ],
+   "avoid_when": [
+    {
+     "says": "Running on hardware where expectation value accuracy is required",
+     "test": "accuracy_asked_of_an_estimator"
+    },
+    {
+     "says": "Readout errors are non-trivial and expectation values are the output",
+     "test": "estimator_with_readout_errors"
+    }
+   ],
+   "prerequisites": [
+    {
+     "says": "EstimatorV2, SamplerV2 or Executor primitive",
+     "test": null
+    }
+   ],
+   "compatible_with": [
+    "any"
+   ],
+   "incompatible_with": [],
+   "overhead_detail": "No additional circuits or shots required."
+  },
+  {
+   "id": "dynamical-decoupling",
+   "name": "Dynamical Decoupling",
+   "category": "error-suppression",
+   "primitives": [
+    "estimator",
+    "sampler",
+    "executor"
+   ],
+   "overhead_class": "low",
+   "estimate_bias": "not-applicable",
+   "resilience_level": null,
+   "needs_package": null,
+   "executor_package": null,
+   "page": "skills/select-error-mitigation/dynamical-decoupling.md",
+   "use_when": [
+    {
+     "says": "Circuit contains idle periods where one or more qubits have no active operations",
+     "test": "idle_windows_fit_decoupling"
+    },
+    {
+     "says": "Coherent noise from qubit-qubit coupling during idle time is a known noise source",
+     "test": null
+    },
+    {
+     "says": "Running on IBM Quantum hardware",
+     "test": "true"
+    },
+    {
+     "says": "Circuit depth is moderate; not all qubits are continuously active throughout execution",
+     "test": "not_all_active"
+    },
+    {
+     "says": "Dynamic circuit where one or more qubits is going through lengthy measurement and classical operations while other qubits remain idle (insert the DD sequence manually, preferably with stretch; see prerequisites)",
+     "test": "mid_circuit_measurement"
+    },
+    {
+     "says": "Idle windows are long relative to T2, so meaningful coherent dephasing accumulates during them (e.g. dynamic circuits with mid-circuit measurement, or long/sparse circuits where total duration is a non-negligible fraction of T2)",
+     "test": "long_idle_against_t2"
+    }
+   ],
+   "avoid_when": [
+    {
+     "says": "Circuit is very dense and all qubits are active at nearly all times (no idle gaps to fill; added pulses may worsen results due to pulse imperfections)",
+     "test": "dense"
+    },
+    {
+     "says": "Idle windows are very short relative to T2 (e.g. tens of ns vs. T2 of tens-to-hundreds of µs), so little coherent dephasing accumulates and the inserted pulses' own gate error and over-rotation can exceed the benefit — verify empirically, do not assume DD helps",
+     "test": "short_idle_against_t2"
+    },
+    {
+     "says": "Simulator-only workflow without pulse-level noise modeling (no effect)",
+     "test": "false"
+    }
+   ],
+   "prerequisites": [
+    {
+     "says": "EstimatorV2, SamplerV2 or Executor primitive",
+     "test": null
+    },
+    {
+     "says": "For a dynamic circuit with conditional operations, the DD sequence is inserted manually, preferably with stretch: the SamplerV2 dynamical_decoupling option does not support such circuits, and Qiskit's PadDynamicalDecoupling pass fails on them (no duration for if_else)",
+     "test": null
+    },
+    {
+     "says": "Hardware backend",
+     "test": null
+    },
+    {
+     "says": "ISA circuit (transpiled to the target backend)",
+     "test": null
+    }
+   ],
+   "compatible_with": [
+    "pauli-twirling",
+    "trex",
+    "zne-gate-folding",
+    "zne-pea",
+    "pec",
+    "m3",
+    "obp",
+    "pec-slc",
+    "pna"
+   ],
+   "incompatible_with": [],
+   "overhead_detail": "Pre-processing only; no additional circuit executions. Slightly increases circuit duration due to inserted pulse sequences."
+  },
+  {
+   "id": "pauli-twirling",
+   "name": "Pauli Twirling (gate twirling)",
+   "category": "error-suppression",
+   "primitives": [
+    "estimator",
+    "sampler",
+    "executor"
+   ],
+   "overhead_class": "low",
+   "estimate_bias": "not-applicable",
+   "resilience_level": null,
+   "needs_package": null,
+   "executor_package": null,
+   "page": "skills/select-error-mitigation/pauli-twirling.md",
+   "use_when": [
+    {
+     "says": "Coherent noise from two-qubit gates is a significant noise source on the target backend",
+     "test": null
+    },
+    {
+     "says": "Combining with ZNE or PEC, both of which assume or benefit from Pauli-channel noise",
+     "test": "with:zne-gate-folding|zne-pea|pec"
+    },
+    {
+     "says": "Circuit uses standard Clifford two-qubit gates (CNOT, ECR, CZ)",
+     "test": "clifford_two_qubit_gates"
+    },
+    {
+     "says": "Estimator at resilience_level 2 (gate twirling is automatically enabled)",
+     "test": "with:zne-gate-folding"
+    },
+    {
+     "says": "Sampler workflow where noise tailoring is beneficial before custom post-processing",
+     "test": null
+    }
+   ],
+   "avoid_when": [
+    {
+     "says": "Circuit uses non-Clifford two-qubit gates (Pauli twirling is undefined for these)",
+     "test": "non_clifford_two_qubit_gates"
+    },
+    {
+     "says": "Circuit uses fractional RZZ gates with the server-side EstimatorV2/SamplerV2, which can't twirl them. The client-side Estimator/Sampler and the Executor can, with twirling.group=\"local_pauli\" (relatively untested; see \"Fractional gates\")",
+     "test": "configure:fractional_rzz_group"
+    },
+    {
+     "says": "Circuit uses fractional RX gates with the server-side EstimatorV2/SamplerV2 (qiskit-ibm-runtime < 0.50.0), which reject any fractional gate with gate twirling. The client-side Estimator/Sampler and the Executor (samplomatic) twirl RX-only fractional circuits",
+     "test": "false"
+    },
+    {
+     "says": "Circuit uses stretches and twirling is set through the Estimator or Sampler options (incompatible). With samplomatic on the Executor, stretches can be added to the template circuit after twirling",
+     "test": "stretches"
+    },
+    {
+     "says": "Executor workload with a dynamic circuit (mid-circuit measurement with conditional operations): samplomatic twirling does not support dynamic circuits",
+     "test": "dynamic"
+    },
+    {
+     "says": "Measurement twirling with a circuit that uses the store instruction (incompatible)",
+     "test": "store_instruction"
+    },
+    {
+     "says": "Simulator without coherent noise (no benefit)",
+     "test": "false"
+    },
+    {
+     "says": "Circuit has many sequential entangling layers and the default strategy='active-accum' is used: it twirls every previously active qubit at every layer, and the added noisy gates can make results worse than no mitigation; use strategy='active' instead",
+     "test": "configure:many_sequential_layers"
+    }
+   ],
+   "prerequisites": [
+    {
+     "says": "EstimatorV2, SamplerV2 or Executor primitive",
+     "test": null
+    },
+    {
+     "says": "Circuit uses only Clifford two-qubit gates, or fractional RZZ gates with twirling.group=\"local_pauli\" on the client-side Estimator/Sampler or the Executor (fractional RX single-qubit gates are allowed there with any group)",
+     "test": null
+    }
+   ],
+   "compatible_with": [
+    "dynamical-decoupling",
+    "trex",
+    "zne-gate-folding",
+    "zne-pea",
+    "pec",
+    "m3",
+    "postselection-non-markovian",
+    "obp"
+   ],
+   "incompatible_with": [
+    "stretches"
+   ],
+   "overhead_detail": "Requires running num_randomizations circuit instances (default: auto-set from shots). Total shots = num_randomizations × shots_per_randomization."
+  },
+  {
+   "id": "trex",
+   "name": "Twirled Readout Error eXtinction (TREX)",
+   "category": "expectation-value-mitigation",
+   "primitives": [
+    "estimator",
+    "executor"
+   ],
+   "overhead_class": "low",
+   "estimate_bias": "reduced-bias",
+   "resilience_level": 1,
+   "needs_package": null,
+   "executor_package": "qiskit-mitigation",
+   "page": "skills/select-error-mitigation/trex.md",
+   "use_when": [
+    {
+     "says": "Estimating Pauli observable expectation values on hardware, with EstimatorV2 or the Executor",
+     "test": "estimator"
+    },
+    {
+     "says": "Readout (measurement) errors are a known noise source (always present on IBM Quantum hardware)",
+     "test": "true"
+    },
+    {
+     "says": "Minimal overhead is a priority; TREX is the lowest-cost mitigation technique available",
+     "test": "budget_is_tight"
+    },
+    {
+     "says": "Used as part of resilience_level 1 (default) or resilience_level 2",
+     "test": "estimator"
+    },
+    {
+     "says": "Combining with ZNE or PEC as the measurement-error component of a multi-technique strategy",
+     "test": "with:zne-gate-folding|zne-pea|pec"
+    },
+    {
+     "says": "Observables have high Pauli weight (readout errors compound with weight, so TREX removes more bias as weight grows)",
+     "test": "high_weight_observables"
+    }
+   ],
+   "avoid_when": [
+    {
+     "says": "SamplerV2 primitive (TREX does not apply to sampling outputs; use M3 instead)",
+     "test": "sampler"
+    },
+    {
+     "says": "resilience_level = 0 research context requiring raw hardware results",
+     "test": null
+    },
+    {
+     "says": "Simulator without a readout noise model (no calibration benefit)",
+     "test": "false"
+    }
+   ],
+   "prerequisites": [
+    {
+     "says": "EstimatorV2 primitive, or the Executor primitive with qiskit-mitigation (pip install qiskit-mitigation)",
+     "test": null
+    },
+    {
+     "says": "Hardware backend or simulator with a readout noise model",
+     "test": null
+    }
+   ],
+   "compatible_with": [
+    "dynamical-decoupling",
+    "pauli-twirling",
+    "zne-gate-folding",
+    "zne-pea",
+    "pec",
+    "pec-slc",
+    "pna",
+    "postselection-non-markovian",
+    "obp"
+   ],
+   "incompatible_with": [],
+   "overhead_detail": "Small number of calibration circuits to learn the readout-error rescaling term, plus measurement twirling overhead (num_randomizations × shots_per_randomization)."
+  },
+  {
+   "id": "zne-gate-folding",
+   "name": "Zero-Noise Extrapolation with gate folding",
+   "category": "expectation-value-mitigation",
+   "primitives": [
+    "estimator",
+    "executor"
+   ],
+   "overhead_class": "medium",
+   "estimate_bias": "reduced-bias",
+   "resilience_level": 2,
+   "needs_package": null,
+   "executor_package": "qiskit-mitigation",
+   "page": "skills/select-error-mitigation/zne-gate-folding.md",
+   "use_when": [
+    {
+     "says": "Estimating Pauli observable expectation values on hardware, with EstimatorV2 or the Executor",
+     "test": "estimator"
+    },
+    {
+     "says": "Noise scales predictably with circuit depth (gate folding assumption holds)",
+     "test": null
+    },
+    {
+     "says": "Circuit's two-qubit gates are Clifford gates that folding amplifies (CZ, ECR, CX, CY, SWAP); fractional RX gates elsewhere in the circuit are fine",
+     "test": "foldable_two_qubit_gates"
+    },
+    {
+     "says": "Shot budget allows approximately 3× overhead at default settings",
+     "test": "budget_allows_three_times"
+    },
+    {
+     "says": "A biased but improved estimate is acceptable (ZNE is not guaranteed zero-bias)",
+     "test": null
+    },
+    {
+     "says": "Circuit scale is moderate; gate folding is appropriate up to utility-scale when PEA overhead is not justified",
+     "test": "moderate_scale"
+    }
+   ],
+   "avoid_when": [
+    {
+     "says": "Most of the two-qubit error comes from fractional RZZ gates: folding only folds CZ, ECR, CX, CY and SWAP, so RZZ noise is not amplified and the extrapolation under-corrects",
+     "test": "mostly_rzz"
+    },
+    {
+     "says": "Utility-scale circuits with complex noise structure where gate folding amplification is inaccurate (use ZNE+PEA instead)",
+     "test": null
+    },
+    {
+     "says": "An unbiased estimate is required (use PEC instead)",
+     "test": null
+    },
+    {
+     "says": "PEC is also enabled in the same job (incompatible)",
+     "test": "with:pec"
+    },
+    {
+     "says": "PEA is also enabled as the ZNE amplifier (pick one amplifier; incompatible)",
+     "test": "with:zne-pea"
+    },
+    {
+     "says": "Little of the observable's signal survives the unmitigated circuit (high-weight observables on a deep circuit): the folded circuits at noise factors 3 and 5 retain almost none, and the extrapolation is unstable and can be worse than TREX alone",
+     "test": "little_signal"
+    },
+    {
+     "says": "SamplerV2 primitive",
+     "test": "sampler"
+    }
+   ],
+   "prerequisites": [
+    {
+     "says": "EstimatorV2 primitive, or the Executor primitive with qiskit-mitigation (pip install qiskit-mitigation)",
+     "test": null
+    },
+    {
+     "says": "Hardware backend",
+     "test": null
+    },
+    {
+     "says": "With any fractional gates on the server-side EstimatorV2 (< 0.50.0): gate twirling disabled (`twirling.enable_gates = False`), because it doesn't support them and resilience_level 2 turns it on. On the client-side Estimator or the Executor, fractional RX gates twirl with any group, and fractional RZZ gates need `twirling.group = \"local_pauli\"` (relatively untested; see pauli-twirling.md, \"Fractional gates\")",
+     "test": null
+    }
+   ],
+   "compatible_with": [
+    "dynamical-decoupling",
+    "pauli-twirling",
+    "trex",
+    "postselection-non-markovian",
+    "obp"
+   ],
+   "incompatible_with": [
+    "zne-pea",
+    "pec"
+   ],
+   "overhead_detail": "~3× shot overhead at default noise_factors=(1, 3, 5). Overhead scales linearly with the number of noise factors."
+  },
+  {
+   "id": "zne-pea",
+   "name": "Zero-Noise Extrapolation with Probabilistic Error Amplification (PEA)",
+   "category": "expectation-value-mitigation",
+   "primitives": [
+    "estimator",
+    "executor"
+   ],
+   "overhead_class": "high",
+   "estimate_bias": "reduced-bias",
+   "resilience_level": null,
+   "needs_package": null,
+   "executor_package": "qiskit-mitigation",
+   "page": "skills/select-error-mitigation/zne-pea.md",
+   "use_when": [
+    {
+     "says": "Utility-scale circuits with large qubit count and/or significant circuit depth",
+     "test": "utility_scale"
+    },
+    {
+     "says": "Gate folding amplification is inaccurate for the target circuit (complex or non-uniform Pauli noise structure that digital folding cannot amplify faithfully)",
+     "test": null
+    },
+    {
+     "says": "More accurate noise amplification is needed than gate folding provides",
+     "test": null
+    },
+    {
+     "says": "Shot budget allows noise learning phase overhead in addition to ZNE execution overhead",
+     "test": "budget_allows_learning"
+    },
+    {
+     "says": "Circuit layers repeat (few unique entangling layers, each learned once and reused across every repetition)",
+     "test": "layers_repeat"
+    },
+    {
+     "says": "Target observables are local / low-weight (mitigation reliability is far higher for low-weight observables)",
+     "test": "low_weight_observables"
+    },
+    {
+     "says": "Total accumulated error is modest (mitigation accuracy is governed by qubit count × circuit time × per-layer error rate being small; PEA does not rescue arbitrarily large/deep/noisy circuits)",
+     "test": "modest_total_error"
+    }
+   ],
+   "avoid_when": [
+    {
+     "says": "Small or shallow circuits where the noise learning overhead exceeds the benefit (use ZNE with gate folding instead)",
+     "test": "small_and_shallow"
+    },
+    {
+     "says": "Circuit uses fractional RZZ gates on the Estimator (server-side or client-side): noise injection fails on RZZ there. The Executor with qiskit-mitigation works with twirling_group=\"local_pauli\" and inject_noise_site=\"before\" (relatively untested; see \"Fractional gates\"). Fractional RX gates are fine on the client-side Estimator and the Executor",
+     "test": "fractional_rzz"
+    },
+    {
+     "says": "Gate-folding ZNE is also enabled (pick one amplifier; incompatible)",
+     "test": "with:zne-gate-folding"
+    },
+    {
+     "says": "PEC is also enabled in the same job (incompatible)",
+     "test": "with:pec"
+    },
+    {
+     "says": "Time-sensitive execution where the noise learning delay is not acceptable",
+     "test": null
+    },
+    {
+     "says": "Backend noise drifts between the noise-learning phase and the amplified execution (TLS defects, Stark shifts, or calibration drift make the learned model stale and amplification unfaithful)",
+     "test": null
+    },
+    {
+     "says": "Target observables are high-weight / highly non-local (expectation values decay exponentially with weight and may not be reliably recoverable by extrapolation)",
+     "test": "very_high_weight_observables"
+    },
+    {
+     "says": "SamplerV2 primitive",
+     "test": "sampler"
+    }
+   ],
+   "prerequisites": [
+    {
+     "says": "EstimatorV2 primitive, or the Executor primitive with qiskit-mitigation (pip install qiskit-mitigation)",
+     "test": null
+    },
+    {
+     "says": "Hardware backend",
+     "test": null
+    },
+    {
+     "says": "ISA circuit whose two-qubit gates are Clifford, or fractional RZZ on the Executor with twirling_group=\"local_pauli\" and inject_noise_site=\"before\"; fractional RX gates are allowed",
+     "test": null
+    },
+    {
+     "says": "Gate twirling is required (automatically enabled when amplifier='pea' is set)",
+     "test": null
+    }
+   ],
+   "compatible_with": [
+    "dynamical-decoupling",
+    "trex",
+    "pauli-twirling",
+    "postselection-non-markovian",
+    "obp"
+   ],
+   "incompatible_with": [
+    "zne-gate-folding",
+    "pec"
+   ],
+   "overhead_detail": "Noise learning phase (9 × num_randomizations × len(layer_pair_depths) circuits per unique layer) plus ZNE execution overhead (~3× shots at default noise_factors). Every unique layer is learned, so learning cost scales with the unique-layer count (SKILL.md Phase 1.5)."
+  },
+  {
+   "id": "pec",
+   "name": "Probabilistic Error Cancellation (PEC)",
+   "category": "expectation-value-mitigation",
+   "primitives": [
+    "estimator",
+    "executor"
+   ],
+   "overhead_class": "exponential",
+   "estimate_bias": "unbiased",
+   "resilience_level": null,
+   "needs_package": null,
+   "executor_package": "qiskit-mitigation",
+   "page": "skills/select-error-mitigation/pec.md",
+   "use_when": [
+    {
+     "says": "An unbiased expectation value estimate is required (PEC is the only technique that returns an unbiased result)",
+     "test": null
+    },
+    {
+     "says": "Circuit depth is moderate; sampling overhead γ² is manageable within the shot budget (depth ~12 on 50 qubits, ~300 two-qubit gates, is close to the current practical ceiling)",
+     "test": "pec_sized"
+    },
+    {
+     "says": "High accuracy is the primary goal and shot budget can accommodate exponential overhead",
+     "test": "budget_allows_pec"
+    },
+    {
+     "says": "Research context where bias elimination is a hard requirement",
+     "test": null
+    },
+    {
+     "says": "Mitigation must remain valid for arbitrary observables and circuit parameters — PEC's sampling cost does not depend on observable weight or circuit parameterization, unlike PEC+SLC, PNA, or OBP, which require observable-specific classical preprocessing",
+     "test": null
+    },
+    {
+     "says": "Many observables will be evaluated against the same circuit — PEC's cost is independent of observable count, whereas per-observable classical preprocessing (PEC+SLC, PNA, OBP) scales with it",
+     "test": "many_observables"
+    }
+   ],
+   "avoid_when": [
+    {
+     "says": "Circuit depth is large; γ² grows exponentially with depth and can exceed practical shot budgets",
+     "test": "beyond_pec"
+    },
+    {
+     "says": "Shot budget is limited; PEC requires significantly more shots than ZNE for the same circuit",
+     "test": "budget_refuses_pec"
+    },
+    {
+     "says": "Gate-folding ZNE or PEA is already enabled in the same job (incompatible)",
+     "test": "with:zne-gate-folding|zne-pea"
+    },
+    {
+     "says": "Circuit uses fractional RZZ gates on the Estimator (server-side or client-side): noise injection fails on RZZ there. The Executor with qiskit-mitigation works with twirling_group=\"local_pauli\" and inject_noise_site=\"before\" (relatively untested; see \"Fractional gates\"). Fractional RX gates are fine on the client-side Estimator and the Executor",
+     "test": "fractional_rzz"
+    },
+    {
+     "says": "SamplerV2 primitive",
+     "test": "sampler"
+    },
+    {
+     "says": "max_overhead cap will be hit; exceeding the cap silently reduces precision rather than increasing job cost",
+     "test": "gamma_cap_hit"
+    },
+    {
+     "says": "Device noise is not well described by a sparse, geometrically-local Pauli-Lindblad model (significant long-range or weight-≥3 correlated noise), which biases the learned inversion",
+     "test": null
+    }
+   ],
+   "prerequisites": [
+    {
+     "says": "EstimatorV2 primitive, or the Executor primitive with qiskit-mitigation (pip install qiskit-mitigation)",
+     "test": null
+    },
+    {
+     "says": "Hardware backend",
+     "test": null
+    },
+    {
+     "says": "ISA circuit whose two-qubit gates are Clifford, or fractional RZZ on the Executor with twirling_group=\"local_pauli\" and inject_noise_site=\"before\"; fractional RX gates are allowed",
+     "test": null
+    },
+    {
+     "says": "Shot budget large enough to achieve target precision given expected γ²",
+     "test": null
+    }
+   ],
+   "compatible_with": [
+    "dynamical-decoupling",
+    "trex",
+    "pauli-twirling",
+    "postselection-non-markovian",
+    "obp"
+   ],
+   "incompatible_with": [
+    "zne-gate-folding",
+    "zne-pea",
+    "pec-slc"
+   ],
+   "overhead_detail": "Sampling overhead scales as γ², where γ (the quasi-probability overhead) scales exponentially with circuit depth. Default max_overhead cap is 100; exceeding the cap reduces result precision rather than increasing shots. As a practical reference point, circuit volume around depth 12 on 50 qubits (~300 two-qubit gates) is close to the current state of the art for full PEC."
+  },
+  {
+   "id": "m3",
+   "name": "Matrix-free Measurement Mitigation (M3)",
+   "category": "sampling-mitigation",
+   "primitives": [
+    "sampler"
+   ],
+   "overhead_class": "low",
+   "estimate_bias": "reduced-bias",
+   "resilience_level": null,
+   "needs_package": "mthree",
+   "executor_package": null,
+   "page": "skills/select-error-mitigation/m3.md",
+   "use_when": [
+    {
+     "says": "Sampling-based experiments (any primitive or direct backend execution) where bitstring distributions or counts are the output",
+     "test": "sampler"
+    },
+    {
+     "says": "Readout errors are a known noise source on the target backend or noisy simulator",
+     "test": "true"
+    },
+    {
+     "says": "Large qubit count where classical full-matrix inversion is computationally infeasible (M3 scales to 80+ qubits)",
+     "test": "many_measured_qubits"
+    },
+    {
+     "says": "Post-processing workflow where readout error correction is applied to sampled bitstring distributions",
+     "test": null
+    },
+    {
+     "says": "Hidden shift, quantum volume, or other sampling-based experiments sensitive to readout errors",
+     "test": "peaked_outcomes"
+    }
+   ],
+   "avoid_when": [
+    {
+     "says": "EstimatorV2 primitive (use TREX instead; M3 is not applicable to expectation value estimation)",
+     "test": "estimator"
+    },
+    {
+     "says": "Simulator without a readout noise model (no calibration benefit)",
+     "test": "false"
+    },
+    {
+     "says": "Very small qubit count (< ~10 qubits) where standard matrix inversion is feasible and simpler",
+     "test": "few_measured_qubits"
+    }
+   ],
+   "prerequisites": [
+    {
+     "says": "Raw counts or bitstring distribution from any circuit execution (hardware or noisy simulator)",
+     "test": null
+    },
+    {
+     "says": "mthree installed (external package; pip install mthree; not included in qiskit-ibm-runtime)",
+     "test": null
+    }
+   ],
+   "compatible_with": [
+    "dynamical-decoupling",
+    "pauli-twirling"
+   ],
+   "incompatible_with": [],
+   "overhead_detail": "Calibration circuits to learn single-qubit (1Q) calibration matrices for each measured qubit; post-processing only for mitigation. Classical post-processing cost scales with the number of unique measured bitstrings, not the full 2^n state space."
+  },
+  {
+   "id": "pec-slc",
+   "name": "Probabilistic Error Cancellation with Shaded Lightcones (PEC+SLC)",
+   "category": "expectation-value-mitigation",
+   "primitives": [
+    "executor"
+   ],
+   "overhead_class": "high",
+   "estimate_bias": "reduced-bias",
+   "resilience_level": null,
+   "needs_package": "qiskit-addon-slc",
+   "executor_package": null,
+   "page": "skills/select-error-mitigation/pec-slc.md",
+   "use_when": [
+    {
+     "says": "Full PEC sampling overhead (γ²) is prohibitive for the target circuit but an unbiased or near-unbiased estimate is preferred over ZNE",
+     "test": "gamma_cap_hit"
+    },
+    {
+     "says": "Circuit has causal structure that limits the lightcone of the target observable (not all errors equally influence the result)",
+     "test": "causal_structure"
+    },
+    {
+     "says": "Observable is local (acts on a small subset of qubits) relative to circuit width",
+     "test": "local_observables"
+    },
+    {
+     "says": "Sufficient classical compute is available for forward/backward bound computation (more CPU processes or a longer timeout yield tighter bounds and lower γ²)",
+     "test": null
+    },
+    {
+     "says": "A tunable bias-overhead trade-off is needed: bias_tolerance sets the residual-bias bound, from zero upward",
+     "test": null
+    },
+    {
+     "says": "A fixed sampling budget must not be exceeded: compute_local_scales can instead fill a sampling_cost_budget with the most impactful errors and report the resulting bias bound",
+     "test": null
+    },
+    {
+     "says": "Utility-scale circuits where standard PEC is impractical",
+     "test": "utility_scale"
+    }
+   ],
+   "avoid_when": [
+    {
+     "says": "Circuit observable acts on the full circuit width (lightcone shading provides minimal benefit when all errors influence the observable)",
+     "test": "observables_span_the_width"
+    },
+    {
+     "says": "Classical preprocessing time is a bottleneck (bound computation can be significant; layers not reached before the timeout get the trivial bound of 2)",
+     "test": null
+    },
+    {
+     "says": "Simple workflow is required; SLC involves multiple preprocessing steps and the directed execution model (QuantumProgram/Executor), not standard EstimatorV2 options",
+     "test": null
+    },
+    {
+     "says": "Team lacks access to sufficient classical compute (bound tightness and overhead reduction scale with CPU processes available)",
+     "test": null
+    },
+    {
+     "says": "Workflow must run on Windows (qiskit-addon-slc does not support Windows)",
+     "test": null
+    },
+    {
+     "says": "Installed qiskit-ibm-runtime is older than 0.47.0 (QuantumProgram and Executor are not available)",
+     "test": "false"
+    },
+    {
+     "says": "No hardware access: there is no meaningful simulator workflow, because the mitigation depends on noise rates learned on the QPU",
+     "test": "false"
+    }
+   ],
+   "prerequisites": [
+    {
+     "says": "qiskit >= 2.2",
+     "test": null
+    },
+    {
+     "says": "qiskit-ibm-runtime >= 0.47.0 (QuantumProgram, Executor, NoiseLearnerV3)",
+     "test": null
+    },
+    {
+     "says": "qiskit-addon-slc >= 0.1 (pip install qiskit-addon-slc)",
+     "test": null
+    },
+    {
+     "says": "qiskit-addon-utils >= 0.3 (pip install qiskit-addon-utils)",
+     "test": null
+    },
+    {
+     "says": "samplomatic >= 0.13 (pip install samplomatic)",
+     "test": null
+    },
+    {
+     "says": "Linux or macOS (Windows is not supported)",
+     "test": null
+    },
+    {
+     "says": "Hardware backend",
+     "test": null
+    },
+    {
+     "says": "ISA circuit (transpiled to backend)",
+     "test": null
+    },
+    {
+     "says": "Circuit boxed with gate twirling (PEC needs the twirled Pauli noise it learns and inverts) and inject_noise_strategy='individual_modification', inject_noise_site='after' (the SLC bounds assume 'after'; site='before' is not supported). So circuits with fractional RZZ gates are effectively unsupported: twirling them needs twirling_group='local_pauli', and injecting noise after an RZZ layer fails when a noise Pauli doesn't commute with RZZ (see pec.md, \"Fractional gates\")",
+     "test": null
+    },
+    {
+     "says": "OMP_NUM_THREADS=1 environment variable set (prevents PySCF internal parallelism conflicts)",
+     "test": null
+    },
+    {
+     "says": "multiprocessing start method set to 'spawn' (required on UNIX to avoid itertools.starmap deadlock)",
+     "test": null
+    }
+   ],
+   "compatible_with": [
+    "dynamical-decoupling",
+    "trex",
+    "postselection-non-markovian"
+   ],
+   "incompatible_with": [
+    "pec"
+   ],
+   "overhead_detail": "QPU sampling overhead (γ²) is lower than full PEC for the same circuit. In the IBM tutorial (20-qubit mirrored 1D Ising chain, 10 Trotter steps, ibm_kingston, bounds computed with 8 processes and a 60 s timeout that was deliberately reached), full PEC had γ² ≈ 163 and PEC+SLC ≈ 48 at a 10% residual-bias bound, a ~3.4× reduction; the values depend on the backend's calibration at run time. Errors outside the observable's lightcone are dropped with no added bias, so even bias_tolerance=0 gives a lower γ² than full PEC. Classical preprocessing (forward/backward bound computation) is substantial and scales with circuit size; more processes or a longer timeout give tighter bounds. Noise learning on the QPU (NoiseLearnerV3) is required."
+  },
+  {
+   "id": "obp",
+   "name": "Operator Backpropagation (OBP)",
+   "category": "expectation-value-mitigation",
+   "primitives": [
+    "estimator"
+   ],
+   "overhead_class": "medium",
+   "estimate_bias": "reduced-bias",
+   "resilience_level": null,
+   "needs_package": "qiskit-addon-obp",
+   "executor_package": null,
+   "page": "skills/select-error-mitigation/obp.md",
+   "use_when": [
+    {
+     "says": "Circuit depth is the limiting factor and reducing QPU gate count is worth an increase in observable complexity (more measurement bases)",
+     "test": null
+    },
+    {
+     "says": "The circuit is near-Clifford: gates are predominantly from the Clifford group, with only a small fraction of non-Clifford (high-magic) gates",
+     "test": "near_clifford"
+    },
+    {
+     "says": "The target observable is a Pauli or sparse sum of Paulis acting on a small number of qubits relative to the circuit width",
+     "test": "local_observables"
+    },
+    {
+     "says": "Classical simulation cost is acceptable: backpropagation is performed offline before QPU submission",
+     "test": null
+    },
+    {
+     "says": "An error bound on the truncated expectation value is needed: OBP provides a computable upper bound on truncation error via TruncationErrorBudget",
+     "test": null
+    },
+    {
+     "says": "The circuit can be partitioned into gate-type slices (e.g., Trotter circuits with repeated layer structure)",
+     "test": "layers_repeat"
+    }
+   ],
+   "avoid_when": [
+    {
+     "says": "The circuit is high-magic (many non-Clifford gates): terms added to the observable during backpropagation have large coefficients, causing truncation error to accumulate quickly and limiting depth savings — if classical backpropagation is already struggling for this reason, consider ZNE-PEA (`zne-pea.md`) instead, since its cost does not depend on circuit magic",
+     "test": "high_magic"
+    },
+    {
+     "says": "The target observable already spans most or all qubits: there is limited room to grow before all measurement bases are exhausted",
+     "test": "observables_span_the_width"
+    },
+    {
+     "says": "A fixed-depth reduction guarantee is required: backpropagation halts when the operator budget is exceeded, which may be after few slices depending on circuit structure",
+     "test": null
+    },
+    {
+     "says": "The workflow requires a standard EstimatorV2 options interface: OBP is a preprocessing step that modifies the circuit and observable before execution, not a runtime option",
+     "test": null
+    },
+    {
+     "says": "Many distinct observables need to be evaluated against the same circuit — backpropagation and truncation are performed per observable, so preprocessing cost scales with the number of observables; PEC (`pec.md`) is cheaper to keep generic across a large or changing observable set",
+     "test": "many_observables"
+    }
+   ],
+   "prerequisites": [
+    {
+     "says": "qiskit-addon-obp installed (pip install qiskit-addon-obp)",
+     "test": null
+    },
+    {
+     "says": "qiskit-addon-utils installed for circuit slicing (pip install qiskit-addon-utils)",
+     "test": null
+    },
+    {
+     "says": "Circuit sliced into QuantumCircuit partitions (each slice must span all qubits)",
+     "test": null
+    },
+    {
+     "says": "Observable expressed as a SparsePauliOp",
+     "test": null
+    }
+   ],
+   "compatible_with": [
+    "dynamical-decoupling",
+    "pauli-twirling",
+    "trex",
+    "zne-gate-folding",
+    "zne-pea",
+    "pec"
+   ],
+   "incompatible_with": [],
+   "overhead_detail": "Shot overhead grows with observable size: each absorbed gate can split Pauli terms, increasing the number of qubit-wise commuting groups (measurement bases) that must be executed on hardware. Growth is bounded by operator_budget and truncation_error_budget; for near-Clifford circuits the growth is manageable, but for high-magic circuits the observable can grow exponentially with a fixed truncation error budget."
+  },
+  {
+   "id": "pna",
+   "name": "Propagated Noise Absorption (PNA)",
+   "category": "expectation-value-mitigation",
+   "primitives": [
+    "executor"
+   ],
+   "overhead_class": "medium",
+   "estimate_bias": "reduced-bias",
+   "resilience_level": null,
+   "needs_package": "qiskit-addon-pna",
+   "executor_package": null,
+   "page": "skills/select-error-mitigation/pna.md",
+   "use_when": [
+    {
+     "says": "Estimating expectation values of Pauli observables affected by 2-qubit gate noise on hardware",
+     "test": "estimator"
+    },
+    {
+     "says": "QPU sampling overhead (γ²) from PEC or PEC+SLC is prohibitive, and a purely classical mitigation of the noise channel is acceptable",
+     "test": "gamma_cap_hit"
+    },
+    {
+     "says": "The observable is local or sparse — a compact noise-mitigating observable O̊ can be produced by truncating small-coefficient terms without large accuracy loss",
+     "test": "local_observables"
+    },
+    {
+     "says": "Pauli rotation gate depth (N) is moderate — classical propagation cost grows as O(2^N) in the worst case before truncation",
+     "test": "moderate_rotations"
+    },
+    {
+     "says": "A noise model has been or can be learned via NoiseLearnerV3 before the main circuit execution",
+     "test": "budget_allows_learning"
+    },
+    {
+     "says": "Access to the Executor primitive (directed execution model) is available",
+     "test": "true"
+    },
+    {
+     "says": "Combining with TREX to address both gate and readout noise",
+     "test": "with:trex"
+    },
+    {
+     "says": "Circuit topology is not a limiting factor — unlike TEM, PNA's classical cost is independent of problem topology (1D, 2D, or hardware-efficient mapping); cost is instead driven by gate count and observable size",
+     "test": null
+    },
+    {
+     "says": "Circuit is close to Clifford (few non-Clifford gates) — the noise-mitigating observable grows with fewer terms because operator entanglement does not grow, lowering both classical propagation cost and the number of measurement bases needed on hardware",
+     "test": "near_clifford"
+    }
+   ],
+   "avoid_when": [
+    {
+     "says": "Circuit has very deep Pauli rotation stacks (large N), making classical propagation cost prohibitive even with aggressive truncation",
+     "test": "deep_rotations"
+    },
+    {
+     "says": "Observable acts densely on many qubits and the noise-mitigating observable would require an impractically large number of measured terms (large max_obs_terms needed to retain accuracy)",
+     "test": "observables_span_the_width"
+    },
+    {
+     "says": "Simple workflow is required; PNA involves circuit boxing with samplomatic, noise learning, Pauli propagation preprocessing, and the directed Executor execution model",
+     "test": null
+    },
+    {
+     "says": "An unbiased estimate is required; PNA introduces bounded but nonzero bias from truncation of the propagated observable and the anti-noise generators",
+     "test": null
+    },
+    {
+     "says": "The noise model is stale (more than ~4 hours old) and cannot be refreshed before execution",
+     "test": null
+    },
+    {
+     "says": "Circuit has many non-Clifford gates and classical propagation is already struggling (slow, or truncation error budgets are being exhausted) — consider ZNE-PEA (`zne-pea.md`) instead, since its cost does not depend on circuit magic",
+     "test": "high_magic"
+    },
+    {
+     "says": "Many distinct observables need mitigation against the same circuit — the noise-mitigating observable is built per observable, so preprocessing cost scales with the number of observables; PEC (`pec.md`) is cheaper to keep generic across a large or changing observable set",
+     "test": "many_observables"
+    }
+   ],
+   "prerequisites": [
+    {
+     "says": "qiskit-addon-pna installed (pip install qiskit-addon-pna)",
+     "test": null
+    },
+    {
+     "says": "samplomatic installed (for circuit boxing pass manager and build)",
+     "test": null
+    },
+    {
+     "says": "qiskit-addon-utils installed (for post-processing utilities)",
+     "test": null
+    },
+    {
+     "says": "ISA circuit transpiled to the target backend",
+     "test": null
+    },
+    {
+     "says": "Circuit boxed with InjectNoise and Twirl annotations via samplomatic generate_boxing_pass_manager",
+     "test": null
+    },
+    {
+     "says": "Noise model learned via NoiseLearnerV3 and associated with circuit boxes as PauliLindbladMap objects",
+     "test": null
+    },
+    {
+     "says": "Hardware backend supporting the Executor primitive",
+     "test": null
+    },
+    {
+     "says": "generate_noise_mitigating_observable called within an if __name__ == '__main__' guard when using num_processes > 1",
+     "test": null
+    }
+   ],
+   "compatible_with": [
+    "dynamical-decoupling",
+    "trex",
+    "postselection-non-markovian"
+   ],
+   "incompatible_with": [],
+   "overhead_detail": "No QPU sampling overhead factor (γ²) — mitigation is entirely classical post-processing. Classical cost is substantial: Pauli propagation scales as O(2^N) terms where N is the number of Pauli rotation gates, truncated via max_err_terms and max_obs_terms. Shot count increases with the number of Pauli terms in the noise-mitigating observable (O̊). Noise learning on QPU (NoiseLearnerV3) is required before the main execution. Residual bias from truncation depends on max_err_terms and max_obs_terms settings."
+  },
+  {
+   "id": "postselection-non-markovian",
+   "name": "Post-selection with non-Markovian error checks",
+   "category": "post-selection",
+   "primitives": [
+    "sampler",
+    "executor"
+   ],
+   "overhead_class": "high",
+   "estimate_bias": "reduced-bias",
+   "resilience_level": null,
+   "needs_package": "qiskit-mitigation",
+   "executor_package": null,
+   "page": "skills/select-error-mitigation/postselection-non-markovian.md",
+   "use_when": [
+    {
+     "says": "Non-Markovian error sources (for example two-level-system defects) intermittently corrupt shots on the target backend",
+     "test": null
+    },
+    {
+     "says": "Output comes from per-shot bitstrings: Executor, or the client-side Sampler",
+     "test": "sampler"
+    },
+    {
+     "says": "The shot budget can absorb discarding most shots (edge strategy: roughly 4–25× more shots; node strategy: 40× or more)",
+     "test": "budget_absorbs_discards"
+    },
+    {
+     "says": "Results show shot-to-shot outliers or drift that Markovian mitigation (TREX, ZNE, PEC) does not remove",
+     "test": null
+    },
+    {
+     "says": "Stacking on an Executor workflow (PEC+SLC, PNA) that already post-processes per-shot data and accepts a post-selection mask",
+     "test": "with:pec-slc|pna"
+    },
+    {
+     "says": "Stacking on ZNE (gate folding or PEA) or PEC run through qiskit-mitigation on the Executor, with the expectation values recomputed through executor_expectation_values",
+     "test": "with:zne-gate-folding|zne-pea|pec"
+    },
+    {
+     "says": "Dynamic circuit (mid-circuit measurements, if_else): the checks and PostSelector handle the extra classical registers",
+     "test": "mid_circuit_measurement"
+    }
+   ],
+   "avoid_when": [
+    {
+     "says": "Workload must stay on the Estimator primitive (it returns expectation values, not per-shot bits). An Estimator workload that can move to the Executor or the client-side Sampler is not excluded",
+     "test": null
+    },
+    {
+     "says": "Backend target has neither xslow nor rx (rx requires use_fractional_gates=True)",
+     "test": "no_xslow_nor_rx"
+    },
+    {
+     "says": "Shot budget cannot absorb the discarded shots",
+     "test": "budget_refuses_discards"
+    },
+    {
+     "says": "No hardware access: simulators have no non-Markovian noise, so nothing meaningful is filtered",
+     "test": "false"
+    },
+    {
+     "says": "Checks would be added without post-selecting on them (the added pulses and measurements make the raw result worse)",
+     "test": "false"
+    },
+    {
+     "says": "Circuit has no terminal measurements (checks are placed only on qubits that end in a measurement, plus their spectators)",
+     "test": "no_terminal_measurements"
+    }
+   ],
+   "prerequisites": [
+    {
+     "says": "qiskit-mitigation >= 0.1 (pip install qiskit-mitigation)",
+     "test": null
+    },
+    {
+     "says": "qiskit-ibm-runtime >= 0.47.0 for the Executor; >= 0.49.0 to apply checks during NoiseLearnerV3 learning (bit_flip_checks)",
+     "test": null
+    },
+    {
+     "says": "The chosen x_pulse_type in the backend target: 'xslow' (no fractional gates needed), or 'rx' (needs service.backend(name, use_fractional_gates=True))",
+     "test": null
+    },
+    {
+     "says": "ISA circuit with terminal measurements",
+     "test": null
+    },
+    {
+     "says": "Re-transpile after adding the checks (generate_preset_pass_manager(optimization_level=0)), as the guide does",
+     "test": null
+    },
+    {
+     "says": "Per-shot results as a {register name: bool array} mapping (Executor results already are; convert Sampler BitArrays with to_bool_array(order='little'))",
+     "test": null
+    }
+   ],
+   "compatible_with": [
+    "trex",
+    "pauli-twirling",
+    "zne-gate-folding",
+    "zne-pea",
+    "pec",
+    "pec-slc",
+    "pna"
+   ],
+   "incompatible_with": [],
+   "overhead_detail": "No extra circuits, but discarded shots: the shot overhead is 1 / (kept fraction), which depends on the strategy and circuit width. In the IBM guide (20-qubit mirrored 1D Ising, 6 Trotter steps, 7 spectators, ibm_kingston, 100,000 shots), edge-based checks kept 3.8–27.5% of shots and node-based checks 0.03–2.3%; the best result (pre=node + post=node) kept 28 shots. In the PEC+SLC tutorial (20 qubits, post-circuit node strategy) about 24% were kept. Each check also adds a slow X pulse, an X and a measurement per checked qubit, which lengthens the circuit."
+  },
+  {
+   "id": "sqd",
+   "name": "Sample-based Quantum Diagonalization (SQD)",
+   "category": "sampling-mitigation",
+   "primitives": [
+    "sampler"
+   ],
+   "overhead_class": "high",
+   "estimate_bias": "reduced-bias",
+   "resilience_level": null,
+   "needs_package": "qiskit-addon-sqd",
+   "executor_package": null,
+   "page": null,
+   "use_when": [],
+   "avoid_when": [],
+   "prerequisites": [],
+   "compatible_with": [],
+   "incompatible_with": [],
+   "overhead_detail": null
+  }
+ ]
+}

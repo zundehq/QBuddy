@@ -1,0 +1,36 @@
+/* QBuddy's side panel and its marks' tooltips, in JupyterLab's own colours. */
+.qbuddy-panel { padding: 0 12px 12px; overflow-y: auto; color: var(--jp-ui-font-color1); font-size: var(--jp-ui-font-size1); background: var(--jp-layout-color1); }
+.qbuddy-panel h1 { font-size: var(--jp-ui-font-size2); margin: 12px 0 6px; }
+.qbuddy-panel h2 { font-size: var(--jp-ui-font-size1); font-weight: 600; margin: 14px 0 6px; }
+.qbuddy-panel h3 { font-size: var(--jp-ui-font-size1); font-weight: 600; margin: 10px 0 4px; }
+.qbuddy-panel ul { list-style: none; padding: 0; margin: 0 0 12px; }
+.qbuddy-panel ul.items li, .qbuddy-panel ul.jobs li, .qbuddy-panel ul.programs li, .qbuddy-panel ul.watches li {
+  padding: 6px 8px; margin: 2px 0; border-left: 3px solid var(--jp-info-color1); }
+.qbuddy-panel ul.items li { cursor: pointer; }
+.qbuddy-panel ul.items li.error, .qbuddy-panel ul.watches li.error { border-left-color: var(--jp-error-color1); }
+.qbuddy-panel ul.items li.chosen, .qbuddy-panel ul.items li:hover { background: var(--jp-layout-color2); }
+.qbuddy-panel ul.jobs li.offered { border-left-color: var(--jp-warn-color1); }
+.qbuddy-panel .name { font-weight: 600; }
+.qbuddy-panel .place, .qbuddy-panel .quiet { color: var(--jp-ui-font-color2); font-size: var(--jp-ui-font-size0); display: block; }
+.qbuddy-panel .short { font-size: var(--jp-ui-font-size1); }
+.qbuddy-panel .check, .qbuddy-panel .result, .qbuddy-panel .accuracy { font-weight: 600; display: block; }
+.qbuddy-panel pre { background: var(--jp-layout-color2); padding: 8px; overflow-x: auto; font-family: var(--jp-code-font-family); font-size: var(--jp-code-font-size); }
+.qbuddy-panel .actions { margin: 6px 0; }
+.qbuddy-panel button { background: var(--jp-brand-color1); color: var(--jp-ui-inverse-font-color1); border: none; border-radius: 2px; padding: 3px 9px; margin: 2px 6px 2px 0; cursor: pointer; font-size: var(--jp-ui-font-size1); }
+.qbuddy-panel button.secondary { background: var(--jp-layout-color3); color: var(--jp-ui-font-color1); }
+.qbuddy-panel footer { color: var(--jp-ui-font-color2); font-size: var(--jp-ui-font-size0); margin: 14px 0; }
+.qbuddy-tooltip { max-width: 36em; font-family: var(--jp-ui-font-family); }
+.qbuddy-tooltip .qbuddy-title { font-weight: 600; }
+.qbuddy-tooltip .qbuddy-short { margin-top: 4px; }
+.qbuddy-tooltip .qbuddy-edit { font-family: var(--jp-code-font-family); margin-top: 4px; }
+.qbuddy-tooltip .qbuddy-check { font-weight: 600; margin-top: 4px; }
+.qbuddy-tooltip .qbuddy-quiet { color: var(--jp-ui-font-color2); font-style: italic; margin-top: 4px; }
+.qbuddy-question p { white-space: pre-wrap; max-width: 40em; }
+
+/* The lenses: a row of buttons above the line where a program is made, as VS Code's lenses are. */
+.qbuddy-lenses { display: flex; flex-wrap: wrap; gap: 0 12px; padding: 1px 0 1px 2px; font-family: var(--jp-ui-font-family);
+  font-size: calc(var(--jp-code-font-size) * 0.85); line-height: 1.5; user-select: none; }
+.qbuddy-lens { background: none; border: none; padding: 0; color: var(--jp-ui-font-color2); cursor: pointer;
+  font: inherit; text-align: left; }
+.qbuddy-lens:hover { color: var(--jp-brand-color1); text-decoration: underline; }
+.qbuddy-lens-run, .qbuddy-lens-answer { color: var(--jp-brand-color1); }

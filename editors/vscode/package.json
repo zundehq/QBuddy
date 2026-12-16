@@ -1,0 +1,72 @@
+{
+  "name": "qbuddy",
+  "displayName": "QBuddy",
+  "description": "A quantum companion: QBuddy's findings, cards and jobs beside your Qiskit code, as you write it.",
+  "version": "0.2.6",
+  "publisher": "qbuddy",
+  "license": "Apache-2.0",
+  "engines": {
+    "vscode": "^1.90.0"
+  },
+  "categories": [
+    "Linters",
+    "Other"
+  ],
+  "activationEvents": [
+    "workspaceContains:qbuddy.toml"
+  ],
+  "main": "./extension.js",
+  "capabilities": {
+    "untrustedWorkspaces": {
+      "supported": false,
+      "description": "QBuddy runs the folder's programs, in its sandbox, to find the circuits they make. It starts only in a folder you trust."
+    }
+  },
+  "contributes": {
+    "commands": [
+      { "command": "qbuddy.showPanel", "title": "QBuddy: Show the cards" },
+      { "command": "qbuddy.restart", "title": "QBuddy: Restart" },
+      { "command": "qbuddy.stop", "title": "QBuddy: Stop" },
+      { "command": "qbuddy.setDailyLimit", "title": "QBuddy: Set the daily limit on cards" },
+      { "command": "qbuddy.apply", "title": "QBuddy: Apply the card's edit" },
+      { "command": "qbuddy.dismiss", "title": "QBuddy: Dismiss the card" },
+      { "command": "qbuddy.showMore", "title": "QBuddy: Show the whole card" },
+      { "command": "qbuddy.run", "title": "QBuddy: Run a program on IBM's hardware…" },
+      { "command": "qbuddy.showJobs", "title": "QBuddy: Show the jobs and their results" },
+      { "command": "qbuddy.undoEdit", "title": "QBuddy: Undo an edit QBuddy wrote…" },
+      { "command": "qbuddy.answerJob", "title": "QBuddy: Answer a job's offer" }
+    ],
+    "menus": {
+      "commandPalette": [
+        { "command": "qbuddy.apply", "when": "false" },
+        { "command": "qbuddy.dismiss", "when": "false" },
+        { "command": "qbuddy.showMore", "when": "false" },
+        { "command": "qbuddy.answerJob", "when": "false" }
+      ]
+    },
+    "configuration": {
+      "title": "QBuddy",
+      "properties": {
+        "qbuddy.command": {
+          "type": "string",
+          "default": "qbuddy",
+          "description": "The qbuddy command: its name on the PATH, or its full path, such as ~/qbuddy/bin/qbuddy."
+        },
+        "qbuddy.telemetry": {
+          "type": "boolean",
+          "default": true,
+          "description": "Anonymous telemetry, to make QBuddy better: counts, timings, versions and kinds, never code, file names, card text, IBM ids or keys. It is off whenever VS Code's own telemetry is off. About once an hour it is sent to QBuddy's telemetry server; `qbuddy telemetry show` prints what is waiting to be sent, and TELEMETRY.md in QBuddy's repository lists every event and field.",
+          "tags": ["telemetry"]
+        },
+        "qbuddy.hardware": {
+          "type": "boolean",
+          "default": false,
+          "description": "Watch with hardware on (qbuddy watch --hardware): a program can be offered as a job on IBM's device, from the lens above it. Each job uses QPU time from your own IBM plan, and is sent only after your yes. QBuddy itself charges nothing."
+        }
+      }
+    }
+  },
+  "scripts": {
+    "test": "node --test test/model.test.js test/present.test.js test/extension.test.js"
+  }
+}

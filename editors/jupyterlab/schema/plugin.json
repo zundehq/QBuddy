@@ -1,0 +1,22 @@
+{
+  "title": "QBuddy",
+  "description": "QBuddy's settings. QBuddy starts again when one changes.",
+  "jupyter.lab.setting-icon": "qbuddy:beaker",
+  "jupyter.lab.setting-icon-label": "QBuddy",
+  "properties": {
+    "hardware": {
+      "type": "boolean",
+      "title": "Hardware",
+      "description": "Offer jobs on IBM's hardware for the programs QBuddy reads: each is sent only after your yes, and uses QPU time from your own IBM plan.",
+      "default": false
+    },
+    "telemetry": {
+      "type": "boolean",
+      "title": "Telemetry",
+      "description": "Anonymous telemetry, to make QBuddy better: counts, timings, versions and kinds, never code, file names, card text, IBM ids or keys. About once an hour it is sent to QBuddy's telemetry server; TELEMETRY.md in QBuddy's repository lists every event and field.",
+      "default": true
+    }
+  },
+  "additionalProperties": false,
+  "type": "object"
+}

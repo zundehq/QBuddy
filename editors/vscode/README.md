@@ -1,0 +1,96 @@
+# QBuddy for VS Code
+
+QBuddy's findings, cards and jobs beside your Qiskit code, as you write it.
+
+For each folder of the workspace with a `qbuddy.toml`, the extension runs `qbuddy watch FOLDER` and shows what it
+says where you work:
+
+- **An underline** at each finding that matters, on the line where the program is made, or on the code a card
+  would change. A correctness finding (the program IBM would refuse) is an error; the rest are information.
+- **A hover** with QBuddy's one line about the finding and, once its card is written, the card's short version: the
+  edit in one line (`optimization_level=0 → optimization_level=3`), QBuddy's own check of it (`✓ Proven the same ·
+  fidelity 0.979 → 1.000 (simulated)`), and **Apply**, **Show more** and **Dismiss**.
+- **Quick fixes** (Ctrl+.) for the same three.
+- **A counter** in the status bar: the cards written, and in its tooltip, what today's cards cost against your
+  daily limit, and who is paid. A click opens the panel.
+- **A panel** beside the editor with every finding and the whole of the chosen card: what QBuddy saw, the change,
+  what it should do, the evidence, what the change costs to run, what could go wrong, the edit as a diff, and
+  QBuddy's check.
+
+The extension decides nothing itself. **Apply** sends `yes CARD` to the watch, which writes the checked edit
+through zunde; **Dismiss** sends `dismiss CARD`.
+
+**An edit QBuddy wrote can be undone:** from the notice that says it was written, or with **QBuddy: Undo an edit
+QBuddy wrote…**, which lists the edits still as QBuddy wrote them, those of earlier watches too. Undo sends
+`undo CARD`, and the watch puts the file back as it was before the edit, through zunde the same way, only if the
+file still holds the edit exactly; if you have changed the file since, it is left as it is, and you are told why.
+Undone, the finding is back, and its card can be applied again. The card's text is the model's: it is shown escaped, and the only
+links in a hover or the panel are the extension's own.
+
+## Jobs on IBM's hardware
+
+With **QBuddy: Hardware** (`qbuddy.hardware`) on, the watch runs with `--hardware`, and each program your code makes
+has a lens above the line that makes it:
+
+- **Run on ibm_fez…** asks QBuddy for an offer: a job for that program, with QBuddy's estimate of its QPU time and a
+  ceiling. Nothing is sent yet. If QBuddy is still predicting the program under the figures IBM reports now, it says
+  so, and offers the job as soon as it has. **QBuddy: Run a program on IBM's hardware…** does the same from the command palette.
+- **The offer is a question:** what the job should use of your own IBM plan, the ceiling at which IBM stops it, what
+  QBuddy predicts it will measure and under which figures, what is left of the QPU time you allow QBuddy in 28 days,
+  and that QBuddy itself charges nothing. Every word of it is QBuddy's own figures, never a card's text. **Send to
+  IBM** sends the yes; **Don't send** the no. Closing it answers nothing: the lens then says **Offered… answer…**.
+- **While the job is at IBM,** the lens says so (queued, running), and the status bar counts the jobs out.
+- **Once it is measured,** a notice says what it measured against what was predicted, and the lens keeps it:
+  **Last on ibm_fez: measured 0.947 · predicted 0.953 · error 1.13× the predicted · right**. A prediction is right when
+  the measured error is within a factor of two of the predicted.
+- **The panel** (**QBuddy: Show the jobs and their results**) lists the project's jobs, from QBuddy's record, with
+  each one's state, estimate, QPU time used, and result beside the prediction; and the project's accuracy, as filed with
+  each job and under the figures IBM reported when each was sent.
+
+The extension sends nothing to IBM itself: **Send to IBM** writes `yes JOB` to the watch, which submits the job
+through zunde's gateway. IBM's job ids are never shown.
+
+## Cards are asked for by themselves, up to a daily limit
+
+With a daily limit set, every finding that matters gets a card, while the day's cards cost less than the limit.
+Set it with **QBuddy: Set the daily limit on cards**, or in a terminal:
+
+    qbuddy cards --daily-usd 1.00      # 0 turns cards off
+
+**QBuddy itself charges nothing.** What cards cost is what your model provider bills your own key for the model that
+writes them (Anthropic, as QBuddy comes, or another chosen with `qbuddy model`), and the limit caps it. The extension
+says so, naming the provider the watch names, wherever it shows that cost: in the status bar, the panel, the question
+that sets the limit, and the message when the day's limit is reached. Checking a card's edit runs on a simulator in
+QBuddy's sandbox, at no cost. A job on IBM's hardware, with **QBuddy: Hardware** on, uses QPU time from your own IBM
+plan, and only after your yes.
+
+## Trying it
+
+    code --extensionDevelopmentPath="$HOME/qbuddy/editors/vscode" PROJECT
+
+or install it:
+
+    python3 -I ~/qbuddy/editors/vscode/package.py      # writes qbuddy-0.2.6.vsix, with no npm and no network
+    code --install-extension ~/qbuddy/editors/vscode/qbuddy-0.2.6.vsix
+    ln -s ~/qbuddy/bin/qbuddy ~/.local/bin/qbuddy       # once: the extension starts `qbuddy` from your PATH
+
+It then starts in any folder with a `qbuddy.toml` that you trust. QBuddy runs the folder's programs, in its
+sandbox, to find the circuits they make, so in VS Code's Restricted Mode it is off, and its settings are hidden with
+it: trust the folder from **Restricted Mode** in the status bar. After a change to the extension, build and install again, then
+run **Developer: Reload Window**. Instead of the link, **QBuddy: Command** (`qbuddy.command`) can be set to
+`~/qbuddy/bin/qbuddy`.
+
+**QBuddy: Hardware** (`qbuddy.hardware`) watches with `--hardware`: jobs can then be offered to IBM, each with your
+yes first (see above).
+
+## Telemetry
+
+QBuddy sends anonymous telemetry, on by default: counts, timings, versions and kinds, never code, file names, card
+text, IBM ids or keys. It is off whenever VS Code's own telemetry is off, or when **QBuddy: Telemetry**
+(`qbuddy.telemetry`) is. `qbuddy telemetry show` prints every line waiting to be sent. About once an hour, a watch
+sends them to QBuddy's telemetry server, a Cloudflare Worker that checks each against the same allow-list.
+[TELEMETRY.md](../../TELEMETRY.md) lists every event and field sent, and every way to turn it off.
+
+## Tests
+
+    cd editors/vscode && npm test     # node --test, no dependencies

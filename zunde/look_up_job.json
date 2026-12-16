@@ -1,0 +1,28 @@
+{
+  "contract_version": 1,
+  "name": "look_up_job",
+  "description": "Asks IBM Quantum what became of a job QBuddy submitted: its status, the QPU time it used, and whether its results are kept. The results themselves are kept by QBuddy and are not in the answer. Changes nothing at IBM. Called by QBuddy, with no model.",
+  "arguments": {
+    "type": "object",
+    "properties": {
+      "job": {
+        "type": "string",
+        "description": "QBuddy's name for the job.",
+        "minLength": 20,
+        "maxLength": 20,
+        "pattern": "^[0-9a-f]*$"
+      }
+    },
+    "required": [
+      "job"
+    ],
+    "additionalProperties": false
+  },
+  "effect": false,
+  "untrusted_content": false,
+  "connector": {
+    "kind": "http",
+    "read": "http://127.0.0.1:PORT/read/look_up_job",
+    "credential": "ibm_key"
+  }
+}

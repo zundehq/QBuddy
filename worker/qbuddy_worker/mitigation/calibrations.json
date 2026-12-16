@@ -1,0 +1,38 @@
+{
+ "about": "IBM's alternative calibrations, by processor family, as IBM's page 'Specially calibrated instructions' describes them (decision 0024). What each is recommended for is QBuddy's summary of the page; the quotes are IBM's. IBM names no call that lists a device's calibrations, so they are kept here, with an expiry.",
+ "source": {"name": "IBM Quantum documentation: Specially calibrated instructions",
+            "url": "https://quantum.cloud.ibm.com/docs/en/ibm-quantum-compute/custom-calibration",
+            "read": "2026-12-15"},
+ "expires": "2027-03-15",
+ "says": ["Alternative calibrations might not be available on all QPUs.",
+          "Slower cz gates might improve performance for large-scale observable estimation workflows with error mitigation, but they also increase the total duration of your circuit, which causes some additional decoherence."],
+ "calibrations": [
+  {"id": null, "name": "the device's default calibration", "families": ["Heron", "Nighthawk"],
+   "changes": "nothing",
+   "for": ["general use", "peaked circuits", "SQD and SKQD", "error detection"],
+   "with": ["no-mitigation", "dynamical-decoupling", "pauli-twirling", "trex", "m3", "postselection-non-markovian", "sqd"]},
+  {"id": "slow_gates_dc", "name": "slow gates, DC bias of two-level systems", "families": ["Heron"],
+   "changes": "the cz gate is made slower",
+   "for": ["large-scale observable estimation with heuristic error mitigation such as ZNE"],
+   "with": ["zne-gate-folding"]},
+  {"id": "slow_gates_ac", "name": "slow gates, AC bias of two-level systems", "families": ["Heron"],
+   "changes": "the cz gate is made slower",
+   "for": ["error rates that stay stable over long sessions", "noise learning, such as PEA and PEC, for which IBM strongly recommends it"],
+   "with": ["zne-pea", "pec", "pec-slc", "pna"],
+   "note": "IBM advises submitting all of a workflow's jobs in one session with it, so that they run while the noise stays stable."},
+  {"id": "slow_gates", "name": "slow gates", "families": ["Nighthawk"],
+   "changes": "the cz gate is made slower",
+   "for": ["observable estimation with ZNE, PEA and PEC"],
+   "with": ["zne-gate-folding", "zne-pea", "pec", "pec-slc", "pna"]},
+  {"id": "qec_experimental", "name": "experimental calibration for error correction", "families": ["Heron"],
+   "changes": "adds the for_loop instruction",
+   "for": [],
+   "with": [],
+   "note": "Experimental: IBM says it might change or be removed without notice. QBuddy does not propose it."}
+ ],
+ "instructions": [
+  {"name": "xslow", "families": ["Heron", "Nighthawk"],
+   "what": "a bit-flip (X) gate with an extended duration, used for post-selection and error mitigation; the default x_pulse_type of the post-selection passes",
+   "needs": "qiskit-ibm-runtime 0.50.0 or later"}
+ ]
+}

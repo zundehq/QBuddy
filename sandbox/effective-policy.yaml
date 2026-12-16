@@ -1,0 +1,25 @@
+# What the sandbox runtime must report for QBuddy's sandbox, made from
+# policy.yaml with no provider: `openshell sandbox get NAME --policy-only`.
+# This is the reviewed policy. The host service compares the runtime's report
+# with the lines below, line for line, before anything runs in the sandbox,
+# and takes the sandbox down if they differ. Lines that begin with # are not
+# compared.
+#
+# There is no `network_policies` section: the sandbox has no way out.
+# Read from OpenShell 0.1.10 on 13 December 2026, on a Linux virtual machine.
+version: 1
+filesystem_policy:
+  include_workdir: true
+  read_only:
+    - /usr
+    - /lib
+    - /etc
+    - /app
+    - /proc
+    - /dev/urandom
+    - /var/log
+  read_write:
+    - /tmp
+    - /dev/null
+landlock:
+  compatibility: hard_requirement
