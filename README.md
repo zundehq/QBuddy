@@ -1,5 +1,3 @@
-<p align="center"><img src="assets/logo.svg" alt="QBuddy's logo: a shield holding a qubit, whose arrow is the tail of a Q" width="128"></p>
-
 # QBuddy
 
 A quantum companion. It watches a developer's Qiskit code and notebooks, shows readings of the exact program on every save, and proposes changes, each with what it saw, the change, its predicted effect, the evidence, the cost and the risk. **It never writes the experiment.** A change lands only on the developer's yes, and so does every hardware job.
