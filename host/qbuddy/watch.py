@@ -290,7 +290,7 @@ def watch(root, interval=0.2, cpu="2", memory="4Gi", cards=0, model=None,
     openshell.check_release()
     wanted = image.name()
     if not image.exists(wanted):
-        tell(f"the sandbox image {wanted} is not built; build it with: bin/qbuddy image build")
+        tell(f"the sandbox image {wanted} is not built; build it with: qbuddy image build")
         return 2
     name = sandbox_name(root)
     # One watch of a folder at a time: an editor starts one by itself, and a second would take the first's sandbox
@@ -319,6 +319,9 @@ def watch(root, interval=0.2, cpu="2", memory="4Gi", cards=0, model=None,
         daily = None if no_cards else carding.daily_limit(record.folder)
         cards = 0 if no_cards else cards
         if cards or daily or hardware or no_cards:
+            # Cards and jobs need keys, settings and zunde; reading the programs needs none of them. A part that cannot
+            # start is off in this watch, with why, and the programs are read all the same.
+            off = {}
             keys = jobbing.kept_keys(record.folder)
             if no_cards:
                 for credential in carding.CREDENTIALS.values():
@@ -328,31 +331,69 @@ def watch(root, interval=0.2, cpu="2", memory="4Gi", cards=0, model=None,
                 # With a daily limit set, every finding that matters is asked for, while the day's cards cost less.
                 companion = carding.Cards(record, root, model=model, most=cards or None, model_provider=model_provider,
                                           daily_usd=daily, asking=not no_cards)
-                more, rules, credentials, provider = companion.prepare(keys)
+                try:
+                    more, rules, credentials, provider = companion.prepare(keys)
+                except zunde.ZundeError as error:
+                    if no_cards:
+                        raise
+                    companion.close()
+                    off["cards"] = str(error)
+                    # Not asking: a card written before can still be answered, and its edit written.
+                    companion = carding.Cards(record, root, model=model, model_provider=model_provider, asking=False)
+                    more, rules, credentials, provider = companion.prepare(keys)
                 contracts |= more
                 policies |= rules
                 vault |= credentials
             if hardware:
                 jobs = jobbing.Jobs(record, root)
-                more, rules, credentials = jobs.prepare(keys)
-                contracts |= more
-                policies |= rules
-                vault |= credentials
-                wait = jobbing.OUTSIDE_WAIT_MS
-            if provider is None:
-                # zunde's session runner runs no session without a model door, even one whose policy grants no
-                # model call. The door is started as for cards; with no key kept, its credential is a stand-in
-                # that is never sent, since no policy of this run grants a model call.
-                provider = carding.model_provider_text()
-                vault.setdefault("model_key", "unused-" + secrets.token_hex(16))
-            gateway = operator.Operator(os.path.join(record.folder, "zunde"), contracts, policies, vault, provider, wait)
-            port = gateway.start()
-            for part in (companion, jobs):
-                if part is not None:
-                    part.attach(gateway)
+                try:
+                    more, rules, credentials = jobs.prepare(keys)
+                except zunde.ZundeError as error:
+                    jobs.close()
+                    jobs = None
+                    off["hardware"] = str(error)
+                else:
+                    contracts |= more
+                    policies |= rules
+                    vault |= credentials
+                    wait = jobbing.OUTSIDE_WAIT_MS
+            if companion is not None or jobs is not None:
+                if provider is None:
+                    # zunde's session runner runs no session without a model door, even one whose policy grants no
+                    # model call. The door is started as for cards; with no key kept, its credential is a stand-in
+                    # that is never sent, since no policy of this run grants a model call.
+                    provider = carding.model_provider_text()
+                    vault.setdefault("model_key", "unused-" + secrets.token_hex(16))
+                try:
+                    gateway = operator.Operator(os.path.join(record.folder, "zunde"), contracts, policies, vault,
+                                                provider, wait)
+                    port = gateway.start()
+                except zunde.ZundeError as error:
+                    if gateway is not None:
+                        try:
+                            gateway.close()
+                        except Exception:  # a gateway that did not start is taken down as far as it went
+                            pass
+                    gateway = None
+                    if companion is not None:
+                        companion.close()
+                        companion = None
+                        off.setdefault("cards", str(error))
+                    if jobs is not None:
+                        jobs.close()
+                        jobs = None
+                        off.setdefault("hardware", str(error))
+            if gateway is not None:
+                for part in (companion, jobs):
+                    if part is not None:
+                        part.attach(gateway)
             if companion is not None:
                 companion.written_edits()
-            if companion is not None and no_cards:
+            if "cards" in off:
+                emit({"event": "cards", "most": 0, "daily_usd": None, "asking": False, "off": off["cards"],
+                      "since_start_ms": _ms(began)})
+                tell(f"cards are off in this watch: {off['cards']}. The programs are read all the same")
+            elif companion is not None and no_cards:
                 emit({"event": "cards", "most": 0, "daily_usd": None, "asking": False, "gateway_port": port,
                       "card_service_port": companion.service.port, "since_start_ms": _ms(began)})
                 tell("cards are off in this watch: none is asked for and no model is called; a card written before "
@@ -373,6 +414,9 @@ def watch(root, interval=0.2, cpu="2", memory="4Gi", cards=0, model=None,
                       "since_start_ms": _ms(began)})
                 tell("hardware is on: a job is sent to IBM only after your yes, and uses QPU time from your own IBM "
                      "plan; QBuddy itself charges nothing")
+            elif "hardware" in off:
+                emit({"event": "hardware", "off": off["hardware"], "since_start_ms": _ms(began)})
+                tell(f"hardware is off in this watch: {off['hardware']}. The programs are read all the same")
         openshell.create(name, wanted, LIFETIME_SECONDS, cpu=cpu, memory=memory)
         emit({"event": "sandbox", "name": name, "image": wanted, "cpu": cpu, "memory": memory,
               "ready_ms": _ms(began)})

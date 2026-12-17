@@ -33,6 +33,8 @@ class Model {
     this.cards = new Map();      // card -> what its events said, merged
     this.proposals = new Map();  // card -> what its proposal's events said, merged
     this.cardsOn = null;         // the watch's `cards` event: the daily limit and today's spend
+    this.cardsOff = null;        // why cards could not be asked for in this watch, which reads on without them
+    this.hardwareOff = null;     // why jobs could not be offered in this watch, which reads on without them
     this.limit = null;           // the last `card_limit` event
     this.spentHere = 0;          // what the cards ended in this watch cost, in US dollars
     this.counted = new Set();    // the cards whose cost is in spentHere
@@ -105,7 +107,9 @@ class Model {
         this.figuresNow.set(event.device, event);
         return true;
       case 'hardware':
-        this.hardware = event;
+        // Hardware asked for and not ready (no IBM key, say): the watch reads on without it, and says why.
+        this.hardware = typeof event.off === 'string' ? null : event;
+        this.hardwareOff = typeof event.off === 'string' ? event.off : null;
         this.hardwareAt = Date.now();
         if (event.window) this.window = event.window;
         return true;
@@ -126,6 +130,7 @@ class Model {
         return true;
       case 'cards':
         this.cardsOn = event;
+        this.cardsOff = typeof event.off === 'string' ? event.off : null;
         return true;
       case 'card_limit':
         this.limit = event;
@@ -220,7 +225,8 @@ class Model {
     if (!this.cardsOn) return null;
     const before = typeof this.cardsOn.spent_today_usd === 'number' ? this.cardsOn.spent_today_usd : 0;
     return { spent: before + this.spentHere, limit: typeof this.cardsOn.daily_usd === 'number' ? this.cardsOn.daily_usd : null,
-      provider: typeof this.cardsOn.provider === 'string' ? this.cardsOn.provider : null };
+      provider: typeof this.cardsOn.provider === 'string' ? this.cardsOn.provider : null,
+      ...(this.cardsOff ? { off: this.cardsOff } : {}) };
   }
 
   // The programs the project's code makes now, each where it is made: {digest, entry, where, device, identity}.

@@ -191,6 +191,7 @@ async function aStart(evaluate, waitFor, call, context) {
   }
   if (!(await waitFor(`${section} && ${section}.offsetWidth > 0`, 15000, 'Get started is shown in the panel'))) return;
   start.before = await evaluate(`${section}.innerText`);
+  start.before_whole = await evaluate(`${section}.textContent`);
   start.done_before = JSON.parse(await evaluate(done));
   const image = await call('browsingContext.captureScreenshot', { context });
   fs.writeFileSync(shot, Buffer.from(image.data, 'base64'));
@@ -223,10 +224,12 @@ async function aStart(evaluate, waitFor, call, context) {
   if (await waitFor(lesson, 30000, "the tour's first lesson is open")) {
     start.opened = await evaluate(`${lesson}.context.path`);
   }
-  await waitFor(`document.querySelectorAll('#qbuddy-panel .qbuddy-start ol > li.done').length === 3`, 10000,
-    'the third step is ticked');
-  start.done_toured = JSON.parse(await evaluate(done));
-  start.after = await evaluate(`${section} ? ${section}.innerText : null`);
+  // With the tour open, Get started steps aside for the project's findings.
+  await waitFor(`!${section}`, 10000, 'Get started steps aside');
+  start.after = (await evaluate(`${section} ? ${section}.innerText : null`)) ?? null;   // BiDi gives null no value
+  await waitFor("[...document.querySelectorAll('.Toastify__toast')].some((t) => t.innerText.includes(\"QBuddy's tour\"))",
+    10000, "a notice says what to look for in the tour");
+  await notices();
 }
 
 // The notebook's second cell, as JupyterLab holds it: its text, and how many outputs it has.

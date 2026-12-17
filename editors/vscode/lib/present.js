@@ -301,8 +301,8 @@ function measuredNotice(job) {
 }
 
 // The lenses at a program, each {title, act}: what can be done there (act 'answer' or 'run'), or the job's state;
-// and its last result (act 'show').
-function lenses(job, device, hardware, gettingFigures = false) {
+// and its last result (act 'show'). OFF: why jobs cannot be offered in this watch, though hardware was asked for.
+function lenses(job, device, hardware, gettingFigures = false, off = null) {
   const found = [];
   const on = device || 'IBM';
   if (job && job.standing === 'offered') {
@@ -313,6 +313,8 @@ function lenses(job, device, hardware, gettingFigures = false) {
     found.push({ title: `$(sync~spin) Getting the figures IBM reports for ${on}, to predict under them…`, act: 'show' });
   } else if (hardware) {
     found.push({ title: `$(play) Run on ${on}…`, act: 'run' });
+  } else if (off) {
+    found.push({ title: `$(info) Jobs are off: ${off}`, act: 'show' });
   }
   const line = job && job.standing === 'completed' && resultLine(job);
   if (line) found.push({ title: `$(graph) Last on ${on}: ${line}`, act: 'show' });
@@ -333,7 +335,7 @@ function accuracyLine(accuracy) {
 
 // The panel's jobs: those sent or still to answer, newest first. An offer declined, or void, never ran: it is left
 // out.
-function jobsHtml(jobs, accuracy, hardware) {
+function jobsHtml(jobs, accuracy, hardware, off = null) {
   const said = accuracyLine(accuracy);
   const rows = jobs.filter((job) => !['declined', 'void'].includes(job.standing)).slice(0, 30).map((job) => {
     const name = escapeHtml(job.job);
@@ -351,7 +353,8 @@ ${result ? `<span class="result">${escapeHtml(result)}</span>` : ''}
 ${under ? `<span class="place">predicted under ${escapeHtml(under)}</span>` : ''}${buttons}</li>`;
   }).join('\n');
   const empty = hardware ? 'No jobs yet. Use "Run on …" above a program to be offered one.'
-    : 'No jobs yet. Jobs are offered with QBuddy: Hardware on.';
+    : off ? `QBuddy: Hardware is on, but jobs are off until this is done: ${off}. The programs are read all the same.`
+      : 'No jobs yet. Jobs are offered with QBuddy: Hardware on.';
   return `<h2 id="jobs">Jobs on IBM's hardware</h2>
 ${said ? `<p class="accuracy">${escapeHtml(said)}</p>` : ''}
 ${rows ? `<ul class="jobs">${rows}</ul>` : `<p class="quiet">${escapeHtml(empty)}</p>`}
@@ -393,10 +396,11 @@ ${proposal.diff ? `<h3>The edit</h3><pre>${escapeHtml(proposal.diff)}</pre>` : '
 ${evidence ? `<h3>QBuddy's check</h3><ul>${evidence}</ul>` : ''}
 ${fields || `<p>${escapeHtml(item.finding.says || '')}</p>`}`;
   }
-  const spent = spend ? `${moneyLine(spend)}. ${whoIsPaid(spend.provider)}` : '';
+  const spent = spend && spend.off ? `Cards are off until this is done: ${spend.off}.`
+    : spend ? `${moneyLine(spend)}. ${whoIsPaid(spend.provider)}` : '';
   return `<ul class="items">${rows}</ul>
 <section>${whole}</section>
-${jobs ? `<section>${jobsHtml(jobs.list || [], jobs.accuracy, jobs.hardware)}</section>` : ''}
+${jobs ? `<section>${jobsHtml(jobs.list || [], jobs.accuracy, jobs.hardware, jobs.off)}</section>` : ''}
 <footer>${escapeHtml(spent)}</footer>`;
 }
 

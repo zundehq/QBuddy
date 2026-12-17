@@ -182,3 +182,15 @@ test("the panel's jobs are escaped, and an offer there has its two answers", () 
   // An offer declined, or void, never ran: it is not listed.
   assert.match(present.jobsHtml([Object.assign({}, OFFERED, { standing: 'declined' })], null, true), /No jobs yet/);
 });
+
+test('hardware asked for and not ready says why where a job would be offered, and so do cards in the panel', () => {
+  const off = 'no IBM key is kept: qbuddy key ibm';
+  assert.deepStrictEqual(present.lenses(null, 'ibm_fez', false, false, off),
+    [{ title: '$(info) Jobs are off: no IBM key is kept: qbuddy key ibm', act: 'show' }]);
+  assert.deepStrictEqual(present.lenses(null, 'ibm_fez', false), []);
+  const page = present.panelHtml([], null, { spent: 0, limit: null, provider: null, off: 'no key is kept for Anthropic, who writes the cards: qbuddy key model' },
+    'NONCE', 'vscode-resource:', { list: [], accuracy: null, hardware: false, off });
+  assert.match(page, /QBuddy: Hardware is on, but jobs are off until this is done: no IBM key is kept: qbuddy key ibm\. The programs are read all the same\./);
+  assert.match(page, /Cards are off until this is done: no key is kept for Anthropic, who writes the cards: qbuddy key model\./);
+  assert.doesNotMatch(page, /Today's cards/);
+});

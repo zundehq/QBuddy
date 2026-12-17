@@ -81,7 +81,7 @@ def program(name):
     """The path of one of zunde's programs as QBuddy built it; refused if anyone else could change it."""
     path = os.path.join(_cache(), "debug", name)
     if not os.path.isfile(path):
-        raise ZundeError(f"zunde's {name} is not built for QBuddy: bin/qbuddy zunde build")
+        raise ZundeError(f"zunde's {name} is not built for QBuddy: qbuddy zunde build")
     weak = _others_can_change(path)
     if weak is not None:
         raise ZundeError(f"{weak} can be changed by others on this machine, so zunde's {name} is not run from it;"
@@ -97,7 +97,7 @@ def session_image():
         raise ZundeError(f"zunde's session-image.sh: {done.stderr.strip()[:300]}")
     name = done.stdout.strip()
     if subprocess.run(["podman", "image", "exists", name]).returncode != 0:
-        raise ZundeError(f"zunde's session image {name} is not built: bin/qbuddy zunde build")
+        raise ZundeError(f"zunde's session image {name} is not built: qbuddy zunde build")
     return name
 
 

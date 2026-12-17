@@ -32,6 +32,7 @@ const registered = { hover: [], actions: [], lenses: [], commands: new Map(), di
 const terminals = [];         // each terminal the extension made: its name, what was typed into it, and whether it was run
 const executed = [];          // each command the extension ran that it did not register itself: [name, ...args]
 const progressed = [];        // each notice of progress: its title, and the messages it showed
+const shownDocuments = [];    // each document the extension opened in an editor: [path, options]
 const afterClose = [];        // what the extension did to an output or underlines VS Code had closed
 const status = { text: '', tooltip: '', shown: false, show() { this.shown = true; }, hide() { this.shown = false; }, dispose() {} };
 const goalStatus = { text: '', tooltip: '', shown: false, show() { this.shown = true; }, hide() { this.shown = false; }, dispose() {} };
@@ -39,8 +40,14 @@ let webview = null;
 const config = {};
 const nothing = () => ({ dispose() {} });
 class EventEmitter {
-  constructor() { this.listeners = []; this.event = (fn) => { this.listeners.push(fn); return nothing(); }; }
-  fire(value) { for (const fn of this.listeners) fn(value); }
+  constructor() {
+    this.listeners = [];
+    this.event = (fn) => {
+      this.listeners.push(fn);
+      return { dispose: () => { this.listeners = this.listeners.filter((listener) => listener !== fn); } };
+    };
+  }
+  fire(value) { for (const fn of [...this.listeners]) fn(value); }
   dispose() {}
 }
 function message(m, ...rest) {
@@ -76,6 +83,7 @@ const vscode = {
     showWarningMessage: message,
     showInformationMessage: message,
     showQuickPick: (items) => { picks.push(items); return Promise.resolve(items[0]); },
+    showTextDocument: (uri, options) => { shownDocuments.push([uri.fsPath, options]); return Promise.resolve({}); },
     showErrorMessage: (m) => { told.push(m); return Promise.resolve(undefined); },
     setStatusBarMessage: () => nothing(),
     showInputBox: (options) => { asked.push(options.prompt); return Promise.resolve(typed.shift()); },
@@ -834,6 +842,74 @@ test('the tour is copied to ~/qbuddy-tour the first time, kept after that, and o
     assert.strictEqual(fs.readFileSync(path.join(tour, '1_bell.ipynb'), 'utf8'), 'changed\n');
   } finally {
     process.env.HOME = home;
+    await extension.deactivate();
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('before the tour opens, what VS Code will ask is said, once; once its folder is trusted, the first lesson opens', async () => {
+  const { root, ext } = withQBuddyInside();
+  const home = process.env.HOME;
+  process.env.HOME = path.join(root, 'home');
+  fs.mkdirSync(process.env.HOME);
+  const tour = path.join(process.env.HOME, 'qbuddy-tour');
+  const kept = new Map();
+  const globalState = { get: (key) => kept.get(key), update: (key, value) => { kept.set(key, value); return Promise.resolve(); } };
+  config.command = '';
+  vscode.workspace.workspaceFolders = [];
+  executed.length = 0;
+  modals.length = 0;
+  told.length = 0;
+  shownDocuments.length = 0;
+  try {
+    extension.activate({ subscriptions: [], extensionPath: ext, globalState });
+    // Closed: nothing is opened, and it is said again next time.
+    choices.push(undefined);
+    await vscode.commands.executeCommand('qbuddy.install.tour');
+    assert.strictEqual(executed.filter((e) => e[0] === 'vscode.openFolder').length, 0);
+    choices.push('Open the tour');
+    await vscode.commands.executeCommand('qbuddy.install.tour', 'walkthrough');
+    assert.strictEqual(modals.length, 2);
+    assert.strictEqual(modals[1].message, 'QBuddy opens its tour in a folder of its own, ~/qbuddy-tour.');
+    assert.match(modals[1].detail, /trust the authors of its files: say yes/);
+    assert.deepStrictEqual(executed.filter((e) => e[0] === 'vscode.openFolder').map((e) => e[1].fsPath), [tour]);
+    assert.strictEqual(kept.get('tourOpening'), tour);
+    assert.strictEqual(kept.get('tourFromWalkthrough'), true);
+    await vscode.commands.executeCommand('qbuddy.install.tour', 'walkthrough');
+    assert.strictEqual(modals.length, 2);
+    await extension.deactivate();
+
+    // The window now holds the tour, trusted: the extension starts there and opens its first lesson, once; and when
+    // VS Code brings the walkthrough back over it, shows it again.
+    fs.writeFileSync(path.join(tour, '2_not_compiled.py'), 'print(1)\n');
+    vscode.workspace.workspaceFolders = [{ uri: { fsPath: tour } }];
+    const tabsChanged = new EventEmitter();
+    const tabGroups = { onDidChangeTabs: tabsChanged.event, activeTabGroup: { activeTab: null } };
+    vscode.window.tabGroups = tabGroups;
+    const front = (tab) => { tabGroups.activeTabGroup.activeTab = tab; tabsChanged.fire({ opened: [], closed: [], changed: [tab] }); };
+    extension.activate({ subscriptions: [], extensionPath: ext, globalState });
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    const lesson = [path.join(tour, '2_not_compiled.py'), { preview: false }];
+    assert.deepStrictEqual(shownDocuments, [lesson]);
+    assert.ok(told.some((t) => t.startsWith("QBuddy's tour: in a few seconds, the lesson's slip is underlined")));
+    assert.strictEqual(kept.get('tourOpening'), undefined);
+    front({ label: 'Welcome' });   // the walkthrough, restored before the lesson: nothing to do yet
+    front({ input: { uri: { fsPath: lesson[0] } } });
+    assert.deepStrictEqual(shownDocuments, [lesson]);
+    front({ label: 'Welcome' });   // and brought over it
+    assert.deepStrictEqual(shownDocuments, [lesson, lesson]);
+    front({ input: { uri: { fsPath: lesson[0] } } });
+    front({ label: 'Welcome' });   // once only: after that, what comes to the front is the developer's choice
+    assert.deepStrictEqual(shownDocuments, [lesson, lesson]);
+    assert.strictEqual(kept.get('tourFromWalkthrough'), undefined);
+    delete vscode.window.tabGroups;
+    await extension.deactivate();
+    extension.activate({ subscriptions: [], extensionPath: ext, globalState });
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    assert.strictEqual(shownDocuments.length, 2);   // the lesson, and once again over the walkthrough: no more
+  } finally {
+    process.env.HOME = home;
+    vscode.workspace.workspaceFolders = [];
     await extension.deactivate();
     fs.rmSync(root, { recursive: true, force: true });
   }

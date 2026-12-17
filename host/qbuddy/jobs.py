@@ -203,13 +203,13 @@ class Jobs:
         folder = self.record.folder
         self.settings = ledgers.settings(folder)
         if not keys.get("ibm_key"):
-            raise zunde.ZundeError("no IBM key is kept: bin/qbuddy key ibm")
+            raise zunde.ZundeError("no IBM key is kept: qbuddy key ibm")
         if not ledgers.CRN.match(str(self.settings.get("instance", ""))):
-            raise zunde.ZundeError("no IBM instance is set: bin/qbuddy hardware --instance CRN")
+            raise zunde.ZundeError("no IBM instance is set: qbuddy hardware --instance CRN")
         ceiling = self.settings.get("window_ceiling_seconds")
         if not isinstance(ceiling, int) or ceiling <= 0:
             raise zunde.ZundeError("hardware is off until a ceiling for 28 days is set: "
-                                   "bin/qbuddy hardware --ceiling SECONDS")
+                                   "qbuddy hardware --ceiling SECONDS")
         api = os.environ.get("QBUDDY_IBM_API") or self.settings.get("api")
         iam = os.environ.get("QBUDDY_IBM_IAM") or self.settings.get("iam")
         # Tests settle sooner than the adapter's ten minutes.

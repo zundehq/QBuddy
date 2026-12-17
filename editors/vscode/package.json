@@ -88,8 +88,8 @@
           {
             "id": "tour",
             "title": "Take the tour",
-            "description": "Six short lessons, five with a beginner's slip. QBuddy underlines each where it was made: hover over it.\n[Open the tour](command:qbuddy.install.tour)",
-            "media": { "image": "images/tour.png", "altText": "QBuddy on the tour: a Sampler that measures nothing, underlined where it is made, and the reason shown on hover" },
+            "description": "Six short lessons, five with a beginner's slip. QBuddy underlines each where it was made: hover over it.\n[Open the tour](command:qbuddy.install.tour?%5B%22walkthrough%22%5D)",
+            "media": { "image": "images/tour.png", "altText": "QBuddy in VS Code, on the tour: a program sent without being compiled for its device, underlined where it is made, the reason shown on hover, and QBuddy's panel with every lesson's findings" },
             "completionEvents": ["onCommand:qbuddy.install.tour"]
           },
           {

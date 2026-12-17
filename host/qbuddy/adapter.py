@@ -248,7 +248,7 @@ class Adapter:
         settings = ledgers.settings(self.folder)
         ceiling = settings.get("window_ceiling_seconds")
         if not isinstance(ceiling, int) or ceiling <= 0:
-            return "hardware is off: no ceiling is set for 28 days (bin/qbuddy hardware --ceiling SECONDS)"
+            return "hardware is off: no ceiling is set for 28 days (qbuddy hardware --ceiling SECONDS)"
         window = self.ledger.window()  # this attempt's ceiling is in it: it is written as sending
         if window["used_s"] + window["reserved_s"] > ceiling:
             return (f"the job does not fit the ceiling of {ceiling} s for 28 days: {window['used_s']:g} s used and "

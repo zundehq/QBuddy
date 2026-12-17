@@ -135,15 +135,26 @@ class Record:
         self.edits = state.private_folder(os.path.join(self.folder, "edits"))
         self.given = state.private_folder(os.path.join(self.folder, "pubs"))
         path = os.path.join(self.folder, "record.sqlite")
-        if not os.path.exists(path):
+        try:
             os.close(os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600))
+        except FileExistsError:
+            pass   # made already, perhaps a moment ago by another qbuddy
         self.lock = threading.RLock()
         self.db = sqlite3.connect(path, check_same_thread=False, isolation_level=None)
-        self.db.execute("PRAGMA journal_mode=WAL")
-        self.db.executescript(SCHEMA)
-        for table, column, kind in ADDED:
-            if column not in {row[1] for row in self.db.execute(f"PRAGMA table_info({table})")}:
-                self.db.execute(f"ALTER TABLE {table} ADD COLUMN {column} {kind}")
+        try:
+            self.db.execute("PRAGMA journal_mode=WAL")
+            # Made and brought up to date in one transaction: a watch and a qbuddy command started with it on a new
+            # state (an editor runs both) would otherwise both find a column missing, and the second to add it fail.
+            self.db.executescript("BEGIN IMMEDIATE;\n" + SCHEMA)
+            for table, column, kind in ADDED:
+                if column not in {row[1] for row in self.db.execute(f"PRAGMA table_info({table})")}:
+                    self.db.execute(f"ALTER TABLE {table} ADD COLUMN {column} {kind}")
+            self.db.execute("COMMIT")
+        except BaseException:
+            if self.db.in_transaction:
+                self.db.execute("ROLLBACK")
+            self.db.close()
+            raise
 
     @_one_at_a_time
     def close(self):

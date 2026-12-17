@@ -40,13 +40,13 @@ The developer is the account the watch runs as, and is not written: the events s
 | `analysed` | Every fast analyser has read a program |
 | `refused` | A request the builder or the host refused, and why |
 | `unexpected` | An answer the host did not expect, as it came |
-| `cards` | Cards are on, with their daily limit and who is paid for them; or off (`asking` false), cards written before still answered |
+| `cards` | Cards are on, with their daily limit and who is paid for them; or off (`asking` false), cards written before still answered; with `off`, why they could not be asked for, the programs read all the same |
 | `card` | A card: asked for, written, failed, dismissed or void |
 | `card_limit` | A card not asked for: the day's limit is reached |
 | `checker` | The builder that checks proposals has started, with its slow analysers |
 | `proposal` | A card's edit: checked in the sandbox, proposed, answered, written, undone or refused |
 | `landed` | What a written edit's next build made |
-| `hardware` | Hardware is on: the adapter and the gateway, the instance and the 28 days |
+| `hardware` | Hardware is on: the adapter and the gateway, the instance and the 28 days; or, with `off`, why it could not come on, the programs read all the same |
 | `devices` | The devices the IBM instance offers, as a session through zunde listed them: each one's qubits, whether it is online and the jobs waiting at it, and `least_busy`, the online one with the fewest; listed when hardware comes on, and again on `devices`, said `again` if listed in the last 30 s |
 | `ranking` | The online devices ranked for the goal's programs, on `rank`: `asked`, with the devices and those whose figures of now are fetched; `ranked`, with each device's mean over the programs of the logarithm of the chance a program runs with no error at all, each program compiled the same way for each device under the figures IBM reports for it now, `best`, those `close` to it, and each program's figures on each device and as its code compiles it; or `failed`, and why |
 | `figures` | The figures IBM reports for a device, now or as they were when a job was sent, as a session through zunde fetched them |

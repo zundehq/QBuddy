@@ -100,14 +100,25 @@ class Ledger:
         self.results = state.private_folder(os.path.join(self.folder, "results"))
         self.figures = state.private_folder(os.path.join(self.folder, "figures"))
         if writer:
-            if not os.path.exists(path):
+            try:
                 os.close(os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600))
+            except FileExistsError:
+                pass   # made already, perhaps a moment ago by another watch's adapter
             self.db = sqlite3.connect(path, check_same_thread=False, isolation_level=None, timeout=10)
-            self.db.execute("PRAGMA journal_mode=WAL")
-            self.db.executescript(SCHEMA)
-            for table, column, kind in ADDED:
-                if column not in {row[1] for row in self.db.execute(f"PRAGMA table_info({table})")}:
-                    self.db.execute(f"ALTER TABLE {table} ADD COLUMN {column} {kind}")
+            try:
+                self.db.execute("PRAGMA journal_mode=WAL")
+                # Made and brought up to date in one transaction, as the record is: two adapters starting at once
+                # would otherwise both find a column missing.
+                self.db.executescript("BEGIN IMMEDIATE;\n" + SCHEMA)
+                for table, column, kind in ADDED:
+                    if column not in {row[1] for row in self.db.execute(f"PRAGMA table_info({table})")}:
+                        self.db.execute(f"ALTER TABLE {table} ADD COLUMN {column} {kind}")
+                self.db.execute("COMMIT")
+            except BaseException:
+                if self.db.in_transaction:
+                    self.db.execute("ROLLBACK")
+                self.db.close()
+                raise
         else:
             if not os.path.exists(path):
                 self.db = None

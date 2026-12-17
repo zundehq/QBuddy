@@ -31,7 +31,7 @@ HERE = Path(__file__).resolve().parent
 REPOSITORY = HERE.parents[1]
 FILES = ["package.json", "extension.js", "lib/model.js", "lib/present.js", "lib/goalform.js", "lib/install.js",
          "walkthrough/machine.md", "walkthrough/image.md", "walkthrough/more.md"]
-PICTURES = {"images/tour.png": "assets/tour.png"}   # in the package: from the repository
+PICTURES = {"images/tour.png": "assets/vscode-tour.png"}   # in the package: from the repository
 TYPES = {".json": "application/json", ".js": "application/javascript", ".md": "text/markdown", ".png": "image/png",
          ".txt": "text/plain", ".vsixmanifest": "text/xml", ".py": "text/x-python", ".mjs": "application/javascript",
          ".toml": "application/toml", ".yaml": "text/yaml", ".ipynb": "application/x-ipynb+json", ".sh": "text/x-sh",
@@ -43,7 +43,8 @@ MARK = (".bundled", "QBuddy, as it came inside an editor's extension. Its checko
                     "or wherever QBUDDY_ZUNDE names.\n")
 WHEN = (2026, 12, 14, 0, 0, 0)   # every file's time, so that the same files make the same package
 BRANCH = "main"                  # the links lead to the files as they are on the repository's main branch
-LINK = re.compile(r"(!?\[[^\]]*\]\()([^)\s]+)(\))")
+# A link or a picture; a link's text may be a picture, as a badge's is.
+LINK = re.compile(r"(!?\[(?:[^\][]|!\[[^\]]*\]\([^)\s]+\))*\]\()([^)\s]+)(\))")
 
 
 def web(package):
@@ -56,11 +57,12 @@ def web(package):
 
 def absolute_links(text, root, directory, address):
     """TEXT, a document of DIRECTORY in the checkout ROOT, with each link to a file of the repository made a link
-    to that file at ADDRESS on GitHub. Links that already name a scheme, and links within the page, are kept."""
+    to that file at ADDRESS on GitHub: a picture to the file itself (raw), so that a page showing the README, such as
+    the extension's page or PyPI's, shows it. Links that already name a scheme, and links within the page, are kept."""
     def made(match):
-        target = match.group(2)
+        head, target = LINK.sub(made, match.group(1)), match.group(2)   # the head: a badge's picture made absolute
         if re.match(r"[A-Za-z][A-Za-z0-9+.-]*:", target) or target.startswith("#"):
-            return match.group(0)
+            return head + target + match.group(3)
         path, _, fragment = target.partition("#")
         resolved = posixpath.normpath(posixpath.join(directory, path))
         if resolved == ".." or resolved.startswith("../") or posixpath.isabs(resolved):
@@ -68,8 +70,8 @@ def absolute_links(text, root, directory, address):
         if not (root / resolved).exists():
             sys.exit(f"the link {target!r} in {directory}/README.md leads to {resolved}, which this checkout "
                      "does not hold: pack from a checkout of the public repository")
-        kind = "tree" if (root / resolved).is_dir() else "blob"
-        return f"{match.group(1)}{address}/{kind}/{BRANCH}/{resolved}{'#' + fragment if fragment else ''}{match.group(3)}"
+        kind = "raw" if match.group(1).startswith("!") else "tree" if (root / resolved).is_dir() else "blob"
+        return f"{head}{address}/{kind}/{BRANCH}/{resolved}{'#' + fragment if fragment else ''}{match.group(3)}"
     return LINK.sub(made, text)
 
 

@@ -45,9 +45,16 @@ class TheReadmesLinks(unittest.TestCase):
     def test_a_link_to_a_folder_leads_to_the_folder(self):
         self.assertEqual(self.made("[docs](../../docs)"), f"[docs]({ADDRESS}/tree/main/docs)")
 
-    def test_an_image_is_made_absolute_the_same_way(self):
+    def test_a_picture_leads_to_the_file_itself_so_that_it_is_shown(self):
         (self.root / "editors" / "vscode" / "a.png").write_bytes(b"png")
-        self.assertEqual(self.made("![a](a.png)"), f"![a]({ADDRESS}/blob/main/editors/vscode/a.png)")
+        self.assertEqual(self.made("![a](a.png) and [a](a.png)"),
+                         f"![a]({ADDRESS}/raw/main/editors/vscode/a.png) and [a]({ADDRESS}/blob/main/editors/vscode/a.png)")
+
+    def test_a_badge_a_link_around_a_picture_is_made_absolute_both_ways(self):
+        (self.root / "editors" / "vscode" / "a.svg").write_bytes(b"svg")
+        self.assertEqual(self.made("[![licence](https://img.example/x)](../../TELEMETRY.md) [![a](a.svg)](../../docs)"),
+                         f"[![licence](https://img.example/x)]({ADDRESS}/blob/main/TELEMETRY.md) "
+                         f"[![a]({ADDRESS}/raw/main/editors/vscode/a.svg)]({ADDRESS}/tree/main/docs)")
 
     def test_links_to_the_web_and_within_the_page_are_kept(self):
         text = "[web](https://example.org/x) [mail](mailto:a@example.org) [here](#telemetry)"

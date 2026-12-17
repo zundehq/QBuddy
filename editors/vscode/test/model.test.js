@@ -196,3 +196,18 @@ test("an offer waits for the figures of now of the goal's device: the lens says 
   model.take({ event: 'figures', device: 'ibm_fez', before: null, jobs: null, figures: null, why: 'IBM is down' });
   assert.strictEqual(model.gettingFigures('ibm_fez'), false);             // tried: offers go on, and say which figures
 });
+
+test('hardware or cards asked for and not ready: the watch reads on, and the model keeps why', () => {
+  const model = new Model();
+  model.take({ event: 'hardware', off: 'no IBM key is kept: qbuddy key ibm' });
+  assert.strictEqual(model.hardware, null);
+  assert.strictEqual(model.hardwareOff, 'no IBM key is kept: qbuddy key ibm');
+  model.take({ event: 'cards', most: 0, daily_usd: null, asking: false, off: 'no key is kept for Anthropic, who writes the cards: qbuddy key model' });
+  assert.strictEqual(model.spend().off, 'no key is kept for Anthropic, who writes the cards: qbuddy key model');
+  // Once ready, in a later watch: on, and nothing is off.
+  model.take({ event: 'hardware', window: { ceiling_s: 60, used_s: 0 } });
+  model.take({ event: 'cards', most: null, daily_usd: 1, spent_today_usd: 0, provider: 'Anthropic' });
+  assert.ok(model.hardware);
+  assert.strictEqual(model.hardwareOff, null);
+  assert.strictEqual('off' in model.spend(), false);
+});

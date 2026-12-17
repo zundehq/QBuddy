@@ -651,7 +651,7 @@ class Cards:
         if self.bridged and not key and payee(self.choice) == ON_THIS_MACHINE:
             key = "unused-" + secrets.token_hex(16)  # a model served on this machine that asks for no key
         if not key:
-            raise zunde.ZundeError(f"no key is kept for {self.payee()}, who writes the cards: bin/qbuddy key model")
+            raise zunde.ZundeError(f"no key is kept for {self.payee()}, who writes the cards: qbuddy key model")
         if self.bridged:
             self.bridge = bridge.Running(state.private_folder(os.path.join(self.record.folder, "bridge")),
                                          upstream(self.choice),

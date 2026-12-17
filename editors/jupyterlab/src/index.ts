@@ -39,6 +39,8 @@ const INSTALL_CHECK_MS = 10000;          // while a command typed into a termina
 const INSTALL_CHECKS = 180;              // for at most half an hour
 const QUIET_MS = 400;                    // a terminal's shell has said its prompt when it says nothing more for this
 const GETTING_STARTED = 'https://github.com/zundehq/QBuddy/blob/main/docs/getting-started.md';
+const TOUR_OFFERED = 'qbuddy:tour-offered';   // in the browser's storage, once the tour has been offered or opened
+const TOUR_OFFER_AFTER_MS = 2000;            // after JupyterLab has restored what was open, and its projects started
 
 const beaker = new LabIcon({
   name: 'qbuddy:beaker',
@@ -579,7 +581,8 @@ async function askToSend(session: Session, name: string): Promise<void> {
 
 async function runOn(session: Session, digest: string): Promise<void> {
   if (!session.model.hardware) {
-    notify('warning', 'QBuddy: jobs are offered with QBuddy\'s Hardware setting on.', { autoClose: 6000 });
+    notify('warning', session.model.hardwareOff ? `QBuddy: jobs are off until this is done: ${session.model.hardwareOff}.`
+      : 'QBuddy: jobs are offered with QBuddy\'s Hardware setting on.', { autoClose: 6000 });
     return;
   }
   if (await say(session, { command: 'run', program: digest })) notify('info', 'QBuddy: asking for an offer…', { autoClose: 3000 });
@@ -787,7 +790,8 @@ function hardwareOn(session: Session): boolean {
 function lensesAt(session: Session, program: any): Lens[] {
   const job = session.model.jobAt(program);
   const hardware = hardwareOn(session);
-  return present.lenses(job, program.device, hardware, session.model.gettingFigures(program.device)).map((lens: any) => ({
+  const off = ['starting', 'watching'].includes(session.model.state) ? session.model.hardwareOff : null;
+  return present.lenses(job, program.device, hardware, session.model.gettingFigures(program.device), off).map((lens: any) => ({
     title: lens.title.replace(/^\$\([^)]*\)\s*/, ''), act: lens.act, project: session.project,
     digest: program.digest, job: job ? job.job : null
   }));
@@ -828,7 +832,7 @@ function spendOf(): any {
     const s = session.model.spend();
     if (s) {
       spend = spend ? { spent: Math.max(spend.spent, s.spent), limit: s.limit || spend.limit,
-        provider: s.provider || spend.provider } : s;
+        provider: s.provider || spend.provider, off: s.off || spend.off } : s;
     }
   }
   return spend;
@@ -838,13 +842,15 @@ function jobsShown(): any {
   const list: any[] = [];
   let accuracy = null;
   let hardware = false;
+  let off: any = null;
   for (const session of sessions.values()) {
     list.push(...session.model.jobList());
     accuracy = accuracy || session.model.accuracy;
     hardware = hardware || Boolean(session.model.hardware);
+    off = off || session.model.hardwareOff;
   }
   list.sort((a, b) => (b.offered_at || Infinity) - (a.offered_at || Infinity));
-  return { list, accuracy, hardware };
+  return { list, accuracy, hardware, off };
 }
 
 function allItems(): any[] {
@@ -1032,7 +1038,22 @@ async function checkMachine(offer: boolean): Promise<any> {
   panel.render();
   if (machine && machine.build && machine.build.state === 'building') followBuild();
   if (offer && machine && !ready().readings) offerSetup();
+  else if (offer && machine && !machine.tour) app.restored.then(() => setTimeout(offerTour, TOUR_OFFER_AFTER_MS));
   return machine;
+}
+
+// A machine set up, with no tour yet and no project of QBuddy's open: the tour is offered, once, as VS Code's
+// walkthrough offers it to someone who has just installed QBuddy.
+function offerTour(): void {
+  if (sessions.size || (machine && machine.tour)) return;
+  try {
+    if (window.localStorage.getItem(TOUR_OFFERED)) return;
+    window.localStorage.setItem(TOUR_OFFERED, 'yes');
+  } catch (error) {
+    return;
+  }
+  notify('info', 'QBuddy is ready to read your Qiskit code. See it at work on its tour: six short lessons.',
+    { autoClose: false, actions: [{ label: 'Open the tour', callback: () => { openTour(); } }] });
 }
 
 function offerSetup(): void {
@@ -1067,9 +1088,10 @@ function startHtml(): string {
   const why = machine.why ? `<p class="error">QBuddy could not check this machine: ${e(machine.why)}</p>` : '';
   // With nothing checked, why is said above the steps.
   const again = `<div class="actions">${button('check', 'Check again', true, true)}</div>`;
+  // The command is long for the sidebar: it is folded, and shown whole in the terminal it is typed into.
   const toInstall = now.machine ? '' : command.text
-    ? `<pre>${e(command.text)}</pre><div class="actions">${button('install', 'Install them')}` +
-      `${button('check', 'Check again', true, true)}</div>`
+    ? `<div class="actions">${button('install', 'Install them')}${button('check', 'Check again', true, true)}</div>` +
+      `<details><summary>The command it types</summary><pre>${e(command.text)}</pre></details>`
     : (machine.checks || []).length ? `<p class="quiet">${e(command.why)}</p>${again}` : again;
   const building = build.state === 'building' ? `<p class="quiet">Building: ${e(last || 'starting')}</p>`
     : build.state === 'failed' ? `<p class="error">The build failed: ${e(last)}</p>` : '';
@@ -1226,6 +1248,13 @@ async function openTour(): Promise<void> {
     return;
   }
   if (machine) machine.tour = true;
+  // With the tour open, Get started steps aside for the project's findings; QBuddy: Get started shows it again.
+  startAsked = false;
+  try {
+    window.localStorage.setItem(TOUR_OFFERED, 'yes');
+  } catch (error) {
+    // Offered at most once a page all the same.
+  }
   panel.render();
   const path = String(answer.said.path);
   try {
@@ -1234,6 +1263,10 @@ async function openTour(): Promise<void> {
     // No file browser: the lesson opens all the same.
   }
   if (path.endsWith('.ipynb')) documents.openOrReveal(path);
+  showPanel(null);   // beside the lesson: what QBuddy finds in every lesson
+  const readme = `${path.split('/')[0]}/README.md`;
+  notify('info', 'QBuddy\'s tour: in a few seconds, the lesson\'s slip is marked where it was made. Hover over it.',
+    { autoClose: 20000, actions: [{ label: 'Open README.md', callback: () => { documents.openOrReveal(readme, 'Markdown Preview'); } }] });
 }
 
 async function stopAll(): Promise<void> {

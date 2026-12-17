@@ -39,6 +39,8 @@ const cardsInfo = { model: null, hardware: null };  // what `qbuddy model` and `
 const candidates = new Map(); // folder with no qbuddy.toml -> what `qbuddy goal` found: Qiskit programs to set up for
 const looked = new Set();     // the folders looked in for Qiskit programs
 const WALKTHROUGH = 'qbuddy.qbuddy#getStarted';
+const TOUR_LESSON = '2_not_compiled.py';
+const TOUR_WALKTHROUGH_WAIT_MS = 15000;   // how long after the tour opens the walkthrough may come back over it   // the tour's first lesson with a slip, opened for the developer
 let bundled = null;           // the launcher of the QBuddy that came with the extension, or of the checkout it is run from
 let terminalPath = null;      // what the extension adds to the integrated terminals' environment
 let installing = null;        // the terminal QBuddy typed the command that installs Podman and OpenShell into
@@ -346,7 +348,7 @@ function spendOf() {
   for (const session of sessions.values()) {
     const s = session.model.spend();
     if (s) spend = spend ? { spent: Math.max(spend.spent, s.spent), limit: s.limit || spend.limit,
-      provider: s.provider || spend.provider } : s;
+      provider: s.provider || spend.provider, off: s.off || spend.off } : s;
   }
   return spend;
 }
@@ -476,13 +478,15 @@ function jobsShown() {
   const list = [];
   let accuracy = null;
   let hardware = false;
+  let off = null;
   for (const session of sessions.values()) {
     list.push(...session.model.jobList());
     accuracy = accuracy || session.model.accuracy;
     hardware = hardware || Boolean(session.model.hardware);
+    off = off || session.model.hardwareOff;
   }
   list.sort((a, b) => (b.offered_at || Infinity) - (a.offered_at || Infinity));
-  return { list, accuracy, hardware };
+  return { list, accuracy, hardware, off };
 }
 
 function renderPanel() {
@@ -815,7 +819,9 @@ async function run(folder, digest) {
   }
   const session = sessions.get(folder);
   if (!session || !session.model.hardware) {
-    vscode.window.showWarningMessage('QBuddy: jobs are offered with QBuddy: Hardware (qbuddy.hardware) on.');
+    vscode.window.showWarningMessage(session && session.model.hardwareOff
+      ? `QBuddy: jobs are off until this is done: ${session.model.hardwareOff}.`
+      : 'QBuddy: jobs are offered with QBuddy: Hardware (qbuddy.hardware) on.');
     return;
   }
   if (!session.send({ command: 'run', program: digest })) {
@@ -829,13 +835,15 @@ function provideCodeLenses(document) {
   const found = [];
   const uri = document.uri.toString();
   for (const session of sessions.values()) {
-    const hardware = Boolean(session.model.hardware) && ['starting', 'watching'].includes(session.model.state);
+    const live = ['starting', 'watching'].includes(session.model.state);
+    const hardware = Boolean(session.model.hardware) && live;
+    const off = live ? session.model.hardwareOff : null;
     for (const program of session.model.currentPrograms()) {
       if (!program.where) continue;
       const target = locate(session, { where: program.where });
       if (!target || target.uri.toString() !== uri) continue;
       const job = session.model.jobAt(program);
-      for (const lens of present.lenses(job, program.device, hardware, session.model.gettingFigures(program.device))) {
+      for (const lens of present.lenses(job, program.device, hardware, session.model.gettingFigures(program.device), off)) {
         const command = lens.act === 'answer' ? { command: 'qbuddy.answerJob', arguments: [session.folder, job.job] }
           : lens.act === 'run' ? { command: 'qbuddy.run', arguments: [session.folder, program.digest] }
             : { command: 'qbuddy.showJobs', arguments: [] };
@@ -964,8 +972,11 @@ function buildImage() {
   return building;
 }
 
-// The tour that came with QBuddy, copied to ~/qbuddy-tour the first time, and opened.
-async function openTour() {
+// The tour that came with QBuddy, copied to ~/qbuddy-tour the first time, and opened. VS Code asks whether to trust a
+// folder it has not seen, and QBuddy reads none until it is trusted: that is said first, the first time. Once the
+// folder is trusted, the extension starts in it and opens the first lesson (openTourLesson). FROM_WALKTHROUGH: asked
+// from the walkthrough, which VS Code then brings back in the tour's window.
+async function openTour(fromWalkthrough = false) {
   const root = bundled ? path.dirname(path.dirname(bundled)) : null;
   const source = root && path.join(root, 'tour');
   if (!source || !fs.existsSync(path.join(source, 'qbuddy.toml'))) {
@@ -975,8 +986,60 @@ async function openTour() {
   }
   const target = path.join(os.homedir(), 'qbuddy-tour');
   if (!fs.existsSync(target)) fs.cpSync(source, target, { recursive: true });
+  if ((vscode.workspace.workspaceFolders || []).some((folder) => folder.uri.fsPath === target)) {
+    await openTourLesson(target);
+    return;
+  }
+  if (memory && !memory.get('tourTrustSaid')) {
+    const choice = await vscode.window.showInformationMessage('QBuddy opens its tour in a folder of its own, ' +
+      '~/qbuddy-tour.', { modal: true, detail: 'VS Code then asks whether you trust the authors of its files: say ' +
+      'yes. QBuddy runs a folder\'s programs, in its sandbox, only in a folder you trust.' }, 'Open the tour');
+    if (choice !== 'Open the tour') return;
+    await memory.update('tourTrustSaid', true);
+  }
+  if (memory) await memory.update('tourOpening', target);
+  if (memory) await memory.update('tourFromWalkthrough', fromWalkthrough);
   await vscode.commands.executeCommand('vscode.openFolder', vscode.Uri.file(target),
     { forceNewWindow: (vscode.workspace.workspaceFolders || []).length > 0 });
+}
+
+// The tour's folder, opened from the walkthrough and now trusted: its first lesson with a slip is opened, once.
+async function tourOpened() {
+  const target = memory && memory.get('tourOpening');
+  if (!target || !(vscode.workspace.workspaceFolders || []).some((folder) => folder.uri.fsPath === target)) return;
+  const fromWalkthrough = memory.get('tourFromWalkthrough');
+  await memory.update('tourOpening', undefined);
+  await memory.update('tourFromWalkthrough', undefined);
+  // Opened from the walkthrough, the folder gets the walkthrough back, over the lesson, a moment after the extension
+  // starts: the first time something else comes in front of the lesson, the lesson is shown again.
+  const lesson = path.join(target, TOUR_LESSON);
+  const tabs = vscode.window.tabGroups;
+  if (fromWalkthrough && tabs && tabs.onDidChangeTabs) {
+    const isLesson = (tab) => Boolean(tab && tab.input && tab.input.uri && tab.input.uri.fsPath === lesson);
+    let shown = false;
+    const watching = tabs.onDidChangeTabs(() => {
+      const front = tabs.activeTabGroup && tabs.activeTabGroup.activeTab;
+      if (isLesson(front)) shown = true;
+      else if (front && shown) {
+        watching.dispose();
+        clearTimeout(waited);
+        vscode.window.showTextDocument(vscode.Uri.file(lesson), { preview: false });
+      }
+    });
+    const waited = setTimeout(() => watching.dispose(), TOUR_WALKTHROUGH_WAIT_MS);
+  }
+  await openTourLesson(target);
+}
+
+async function openTourLesson(target) {
+  const lesson = path.join(target, TOUR_LESSON);
+  if (!fs.existsSync(lesson)) return;
+  await vscode.window.showTextDocument(vscode.Uri.file(lesson), { preview: false });
+  const choice = await vscode.window.showInformationMessage('QBuddy\'s tour: in a few seconds, the lesson\'s slip is ' +
+    'underlined where it was made. Hover over it. README.md says what each lesson has.', 'Show the findings',
+    'Open README.md');
+  if (choice === 'Show the findings') showPanel(null);
+  else if (choice) vscode.commands.executeCommand('markdown.showPreview', vscode.Uri.file(path.join(target, 'README.md')));
 }
 
 function openWalkthrough() {
@@ -1179,7 +1242,7 @@ function activate(context) {
     vscode.commands.registerCommand('qbuddy.install.check', () => checkMachine()),
     vscode.commands.registerCommand('qbuddy.install.machine', () => installMachine()),
     vscode.commands.registerCommand('qbuddy.install.image', () => buildImage()),
-    vscode.commands.registerCommand('qbuddy.install.tour', () => openTour()),
+    vscode.commands.registerCommand('qbuddy.install.tour', (from) => openTour(from === 'walkthrough')),
     vscode.window.onDidCloseTerminal((terminal) => {
       if (terminal === installing) {
         installing = null;
@@ -1199,6 +1262,7 @@ function activate(context) {
     vscode.workspace.onDidSaveTextDocument(() => schedule()),
   );
   startAll();
+  tourOpened();
   // Until this machine is found ready, the walkthrough's steps are checked as the extension starts.
   if (memory && !memory.get('readyForReadings')) examine(false);
 }

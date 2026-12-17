@@ -448,7 +448,7 @@ def _test_image():
         return 2
     wanted = image.name()
     if not image.exists(wanted):
-        print(f"the image {wanted} is not built: bin/qbuddy image build", file=sys.stderr)
+        print(f"the image {wanted} is not built: qbuddy image build", file=sys.stderr)
         return 2
     return subprocess.run(["podman", "run", "--rm", "--network=none",
                            "-v", f"{tests}:/tests:ro",

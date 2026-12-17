@@ -43,13 +43,13 @@ KINDS = {
     "analysed": "every fast analyser has read a program",
     "refused": "a request the builder or the host refused, and why",
     "unexpected": "an answer the host did not expect, as it came",
-    "cards": "cards are on, with their daily limit and who is paid for them; or off (`asking` false), cards written before still answered",
+    "cards": "cards are on, with their daily limit and who is paid for them; or off (`asking` false), cards written before still answered; with `off`, why they could not be asked for, the programs read all the same",
     "card": "a card: asked for, written, failed, dismissed or void",
     "card_limit": "a card not asked for: the day's limit is reached",
     "checker": "the builder that checks proposals has started, with its slow analysers",
     "proposal": "a card's edit: checked in the sandbox, proposed, answered, written, undone or refused",
     "landed": "what a written edit's next build made",
-    "hardware": "hardware is on: the adapter and the gateway, the instance and the 28 days",
+    "hardware": "hardware is on: the adapter and the gateway, the instance and the 28 days; or, with `off`, why it could not come on, the programs read all the same",
     "devices": ("the devices the IBM instance offers, as a session through zunde listed them: each one's qubits, "
                 "whether it is online and the jobs waiting at it, and `least_busy`, the online one with the fewest; "
                 "listed when hardware comes on, and again on `devices`, said `again` if listed in the last 30 s"),
