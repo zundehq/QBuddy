@@ -1,8 +1,8 @@
 # QBuddy
 
-**A quantum companion that watches your Qiskit code, reads the exact program on every save, and proposes
-evidence-backed changes with their cost and risk.** It never writes the experiment, and no change or hardware job
-happens without your yes.
+**A code evaluator for quantum programs that watches your Qiskit code, reads the exact program on every save, and
+proposes evidence-backed changes with their cost and risk.** It never writes the experiment, and no change or
+hardware job happens without your yes.
 
 [![Licence: Apache 2.0](https://img.shields.io/badge/licence-Apache%202.0-2f81f7)](LICENSE)
 [![VS Code: qbuddy.qbuddy](https://img.shields.io/badge/VS%20Code-qbuddy.qbuddy-0078d4)](editors/vscode/README.md)
