@@ -45,7 +45,17 @@ if args[0] == "goal":
 folder = args[1]
 if os.path.exists(os.path.join(folder, "FAIL")):
     print("qbuddy: that folder is watched already", file=sys.stderr); sys.exit(2)
-signal.signal(signal.SIGTERM, lambda *a: (print(json.dumps({"event": "stopped"}), flush=True), sys.exit(0)))
+# SLOW in the folder makes it take a while to stop, as a watch that takes its sandbox down does; asked to stop a
+# second time meanwhile, it leaves TWICE there and stops at once, as a watch cut short does.
+slow, asked = os.path.exists(os.path.join(folder, "SLOW")), []
+def stop(*a):
+    asked.append(1)
+    if len(asked) > 1:
+        open(os.path.join(folder, "TWICE"), "w").close(); os._exit(0)
+    print(json.dumps({"event": "stopped"}), flush=True)
+    if slow: time.sleep(1.5)
+    sys.exit(0)
+signal.signal(signal.SIGTERM, stop)
 def say(event): print(json.dumps(event), flush=True)
 say({"event": "started", "args": args, "editor": os.environ.get("QBUDDY_EDITOR"),
      "telemetry": os.environ.get("QBUDDY_TELEMETRY")})
@@ -54,6 +64,7 @@ for line in sys.stdin:
     said = json.loads(line)
     say({"event": "answer", "heard": said})
 say({"event": "stopped", "why": "standard input closed"})
+if slow: time.sleep(1.5)
 '''
 
 
@@ -131,6 +142,34 @@ class Watches(unittest.TestCase):
         failed = self.events("work/circuits", until=lambda s: s["state"] == "ended")
         self.assertEqual((failed["ended_by"], failed["why"]), ("failed", "that folder is watched already"))
         self.assertFalse(self.watches.say("work/circuits", {"answer": "yes", "card": "c1"}))
+
+    def test_started_again_while_it_is_still_stopping_a_new_watch_starts_once_the_old_one_has_ended(self):
+        (self.project / "SLOW").write_text("")
+        self.watches.ensure("work/circuits/bell.py", hardware=False, telemetry=True)
+        self.events("work/circuits", until=lambda s: s["next"] >= 2)
+        # As the page's Restart does, and as it does once cards are set up: stop, and at once start again.
+        self.watches.stop_all()
+        began = time.monotonic()
+        again = self.watches.ensure("work/circuits/bell.py", False, True, again=True)
+        self.assertEqual((again["started"], again["run"]), (True, 2))
+        self.assertGreater(time.monotonic() - began, 1.0)     # not before the old one had ended: one watch at a time
+        self.assertFalse((self.project / "TWICE").exists())   # which was asked once: a second SIGTERM cuts it short
+        self.assertEqual(self.events("work/circuits", until=lambda s: s["next"] >= 2)["state"], "running")
+        # Not asked for again, a watch the developer stopped stays stopped, while it is stopping too.
+        self.watches.stop_all()
+        stopped = self.watches.ensure("work/circuits/bell.py", False, True)
+        self.assertEqual((stopped["started"], stopped["run"]), (False, 2))
+        # Stopped and started again with other settings: asked to stop once all the same.
+        other = self.watches.ensure("work/circuits/bell.py", True, True, again=True)
+        self.assertEqual((other["started"], other["run"]), (True, 3))
+        self.assertFalse((self.project / "TWICE").exists())
+
+    def test_a_watch_stopped_before_it_was_started_is_not_started(self):
+        watch = watches.Watch(self.watches.command(), str(self.project), "work/circuits", False, True, 1)
+        self.assertIsNone(watch.stop("stopped", "stopped by the developer"))
+        watch.start()
+        self.assertIsNone(watch.process)
+        self.assertEqual((watch.state, watch.ended_by), ("ended", "stopped"))
 
     def test_a_watch_no_page_asks_about_is_stopped(self):
         self.watches.ensure("work/circuits/bell.py", False, True)

@@ -1,7 +1,10 @@
 #!/usr/bin/env python3
-"""The packer's tests: what the .vsix holds, its manifest, and the README's links.
+"""The packer's tests: what the .vsix holds, its manifest, the README's links, and zunde as it comes inside.
 
     python3 -I editors/vscode/test/test_package.py
+
+zunde, here, is a stand-in for what `bin/qbuddy zunde dist` makes (standin_dist.py, here): the same files by name,
+small, so that these tests pack the same package on any machine.
 """
 import importlib.util
 import io
@@ -10,6 +13,7 @@ import os
 import re
 import shutil
 import subprocess
+import sys
 import tempfile
 import unittest
 import unittest.mock
@@ -24,6 +28,22 @@ package = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(package)
 
 ADDRESS = "https://github.com/owner/name"
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import standin_dist  # noqa: E402
+
+STANDIN = None
+
+
+def setUpModule():
+    global STANDIN
+    STANDIN = Path(tempfile.mkdtemp(prefix="qbuddy-standin-"))
+    standin_dist.make(STANDIN / "dist")
+    os.environ["QBUDDY_ZUNDE_DIST"] = str(STANDIN / "dist")
+
+
+def tearDownModule():
+    os.environ.pop("QBUDDY_ZUNDE_DIST", None)
+    shutil.rmtree(STANDIN, ignore_errors=True)
 
 
 class TheReadmesLinks(unittest.TestCase):
@@ -75,15 +95,83 @@ class ThePackage(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.json = json.loads((EXTENSION / "package.json").read_text())
-        cls.entries = package.contents(cls.json)
+        cls.without = package.contents(cls.json)
+        cls.entries = package.contents(cls.json, package.zunde_dist())
+
+    def test_zunde_comes_inside_it_each_file_as_its_manifest_names_it(self):
+        inside = {e[len("extension/qbuddy/zunde-dist/"):]: data for e, data in self.entries.items()
+                  if e.startswith("extension/qbuddy/zunde-dist/")}
+        manifest = json.loads(inside.pop("MANIFEST.json"))
+        self.assertEqual(sorted(inside), sorted(standin_dist.FILES))
+        self.assertEqual(sorted(inside), sorted(manifest["files"]))
+        for name, data in inside.items():
+            self.assertEqual(package.hashlib.sha256(data).hexdigest(), manifest["files"][name], name)
+        self.assertEqual(manifest["zunde"], package.pinned())
+        self.assertEqual({e: d for e, d in self.entries.items()
+                          if "/zunde-dist/" not in e and e != "[Content_Types].xml"},
+                         {e: d for e, d in self.without.items() if e != "[Content_Types].xml"})
+        self.assertEqual([e for e in self.without if "/zunde-dist/" in e], [])
+
+    def test_a_file_of_zundes_that_is_not_as_its_manifest_says_stops_the_packing(self):
+        with tempfile.TemporaryDirectory() as folder:
+            dist = Path(folder) / "dist"
+            standin_dist.make(dist)
+            package.zunde_dist(dist)
+            (dist / "bin" / "gateway").write_text("#!/bin/sh\necho changed\n")
+            with self.assertRaises(SystemExit) as stopped:
+                package.zunde_dist(dist)
+            self.assertIn("is not the file its manifest names", str(stopped.exception))
+            standin_dist.make(dist)
+            (dist / "adapters" / "claude" / "src" / "more.ts").write_text("export {};\n")
+            with self.assertRaises(SystemExit) as stopped:
+                package.zunde_dist(dist)
+            self.assertIn("does not hold exactly the files its manifest names", str(stopped.exception))
+
+    def test_zunde_at_another_commit_or_not_made_stops_the_packing_and_says_what_to_run(self):
+        with tempfile.TemporaryDirectory() as folder:
+            with self.assertRaises(SystemExit) as stopped:
+                package.zunde_dist(Path(folder) / "none")
+            self.assertIn("run `bin/qbuddy zunde dist`, or pack with --without-zunde", str(stopped.exception))
+            standin_dist.make(Path(folder) / "dist", commit="0" * 40)
+            with self.assertRaises(SystemExit) as stopped:
+                package.zunde_dist(Path(folder) / "dist")
+            self.assertIn("QBuddy is pinned to", str(stopped.exception))
+
+    def test_without_zunde_is_asked_for_by_name(self):
+        with tempfile.TemporaryDirectory() as folder:
+            out = Path(folder) / "qbuddy.vsix"
+            with unittest.mock.patch("sys.argv", ["package.py", str(out), "--without-zunde"]), \
+                    unittest.mock.patch("sys.stdout", io.StringIO()):
+                package.main()
+            with zipfile.ZipFile(out) as vsix:
+                self.assertEqual([n for n in vsix.namelist() if "zunde-dist" in n], [])
+                self.assertIn("extension/qbuddy/bin/qbuddy", vsix.namelist())
+
+    def test_an_option_it_does_not_know_stops_the_packing_and_names_no_package(self):
+        # A misspelt --without-zunde, or --help, was once taken for OUT: a package of that name, with zunde in it.
+        with tempfile.TemporaryDirectory() as folder:
+            for given in (["--without-zunda"], ["--help"], [str(Path(folder) / "a.vsix"), str(Path(folder) / "b.vsix")]):
+                before = os.getcwd()
+                os.chdir(folder)
+                try:
+                    with unittest.mock.patch("sys.argv", ["package.py", *given]), self.assertRaises(SystemExit) as stopped:
+                        package.main()
+                finally:
+                    os.chdir(before)
+                self.assertIn("[OUT] [--without-zunde]", str(stopped.exception))
+                self.assertEqual(os.listdir(folder), [])
+        self.assertEqual(package.arguments([], "x"), (None, True))
+        self.assertEqual(package.arguments(["--without-zunde", "o.vsix"], "x"), (Path("o.vsix"), False))
 
     def test_it_holds_the_extension_its_icon_readme_and_licence_and_qbuddy_and_nothing_else(self):
         self.assertEqual(sorted(e for e in self.entries if not e.startswith("extension/qbuddy/")), sorted([
             "[Content_Types].xml", "extension.vsixmanifest", "extension/package.json", "extension/extension.js",
             "extension/lib/model.js", "extension/lib/present.js", "extension/lib/goalform.js", "extension/lib/install.js",
-            "extension/walkthrough/machine.md", "extension/walkthrough/image.md", "extension/walkthrough/more.md",
+            "extension/lib/review.js", "extension/walkthrough/machine.md", "extension/walkthrough/image.md",
+            "extension/walkthrough/more.md",
             "extension/images/icon.png", "extension/images/tour.png", "extension/README.md", "extension/LICENSE.txt"]))
-        bundled = sorted(e[len("extension/qbuddy/"):] for e in self.entries if e.startswith("extension/qbuddy/"))
+        bundled = sorted(e[len("extension/qbuddy/"):] for e in self.entries
+                         if e.startswith("extension/qbuddy/") and not e.startswith("extension/qbuddy/zunde-dist/"))
         self.assertEqual(bundled, sorted([*package.bundle(), ".bundled"]))
         for needed in ("bin/qbuddy", "host/qbuddy/cli.py", "host/qbuddy/doctor.py", "sandbox/Containerfile",
                        "sandbox/requirements.txt", "sandbox/policy.yaml", "worker/qbuddy_worker/__init__.py",
@@ -172,10 +260,31 @@ class TheQBuddyInside(unittest.TestCase):
     def tearDownClass(cls):
         shutil.rmtree(cls.folder, ignore_errors=True)
 
-    def test_the_launcher_alone_may_be_run(self):
-        self.assertEqual({name for name, mode in self.modes.items() if mode & 0o111}, {"extension/qbuddy/bin/qbuddy"})
-        self.assertEqual(self.modes["extension/qbuddy/bin/qbuddy"], 0o755)
-        self.assertEqual({mode for name, mode in self.modes.items() if name != "extension/qbuddy/bin/qbuddy"}, {0o644})
+    RUN = {"extension/qbuddy/bin/qbuddy", "extension/qbuddy/zunde-dist/bin/gateway",
+           "extension/qbuddy/zunde-dist/bin/session-runner"}
+
+    def test_the_launcher_and_zundes_two_programs_alone_may_be_run(self):
+        self.assertEqual({name for name, mode in self.modes.items() if mode & 0o111}, self.RUN)
+        self.assertEqual({self.modes[name] for name in self.RUN}, {0o755})
+        self.assertEqual({mode for name, mode in self.modes.items() if name not in self.RUN}, {0o644})
+
+    def test_it_uses_the_zunde_that_came_with_it_with_no_checkout_anywhere(self):
+        code = ("import sys; sys.path.insert(0, sys.argv[1]); from qbuddy import zunde; "
+                "print(zunde.uses_dist()); print(zunde.check()); print(zunde.program('gateway')); "
+                "print(zunde.program('session-runner'))")
+        cache = self.folder / "cache"
+        cache.mkdir(mode=0o700, exist_ok=True)
+        done = subprocess.run(["python3", "-I", "-c", code, str(self.inside / "host")], capture_output=True, text=True,
+                              env={**os.environ, "HOME": str(self.folder), "QBUDDY_ZUNDE": "",
+                                   "XDG_CACHE_HOME": str(cache)})
+        self.assertEqual(done.returncode, 0, done.stderr)
+        used, commit, gateway, runner = done.stdout.split()
+        self.assertEqual((used, commit), ("True", package.pinned()))
+        self.assertEqual(subprocess.run([gateway], capture_output=True, text=True).stdout.strip(),
+                         "a stand-in for zunde's gateway")
+        self.assertEqual(subprocess.run([runner], capture_output=True, text=True).stdout.strip(),
+                         "a stand-in for zunde's session runner")
+        self.assertTrue(gateway.startswith(str(cache)), "it runs from a folder of QBuddy's own, not the extension's")
 
     def test_it_runs_and_names_the_same_sandbox_image_as_the_checkout(self):
         def named(launcher):

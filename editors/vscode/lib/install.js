@@ -31,6 +31,40 @@ function machineCommand(said) {
   return { text: failed.map((c) => c.fix).filter(Boolean).join(' && ') };
 }
 
+// What cards and jobs still need, beyond their keys and settings, which the Cards & hardware tab says itself:
+// {cards: [what each failed check says], jobs: […], build: whether what cards and jobs run in is all that is left to
+// build, ready: {cards, jobs}}.
+const SAID_IN_THE_TAB = ['model-key', 'ibm-key', 'instance'];
+
+function needs(said) {
+  const failed = checksOf(said).filter((c) => !c.ok && !SAID_IN_THE_TAB.includes(c.name));
+  const of = (groups) => failed.filter((c) => groups.includes(c.group)).map((c) => (c.fix ? `${c.said} (${c.fix})` : c.said));
+  const ready = (said && said.ready) || {};
+  return { cards: of(['readings', 'zunde', 'cards']), jobs: of(['readings', 'zunde', 'jobs']),
+    build: failed.length > 0 && failed.every((c) => c.name === 'zunde-built'),
+    ready: { cards: Boolean(ready.cards), jobs: Boolean(ready.jobs) },
+    daily_usd: dailyLimit(said), in_use: inUse(said) };
+}
+
+// The daily limit on cards as doctor says it is set: dollars; null for none (no card is asked for by itself);
+// undefined when doctor does not say (a QBuddy from before it did).
+function dailyLimit(said) {
+  if (!said || !('daily_usd' in said)) return undefined;
+  return typeof said.daily_usd === 'number' && said.daily_usd > 0 ? said.daily_usd : null;
+}
+
+// What a watch takes, as it starts, of what doctor says is set up, as one text to compare: a watch running since
+// before it changed does not use what is set now, and is started again. Each part counts only once it is ready: a
+// key kept before the rest of its part, or a limit set before the key, changes nothing a watch could use. In it
+// are the daily limit and when a key of each part was last kept, so that a new limit or another key is taken up
+// too, and IBM's key kept changes nothing for cards.
+function inUse(said) {
+  const ready = (said && said.ready) || {};
+  const kept = (said && said.keys_kept_at) || {};
+  const at = (part) => (typeof kept[part] === 'number' ? kept[part] : null);
+  return JSON.stringify([ready.cards ? [dailyLimit(said) || null, at('cards')] : null, ready.jobs ? [at('jobs')] : null]);
+}
+
 // What doctor said, a line for each check, as `qbuddy doctor` prints it.
 function lines(said) {
   const titles = { readings: 'Readings', zunde: 'Cards and jobs', cards: 'Cards', jobs: 'Jobs on IBM\'s hardware' };
@@ -47,4 +81,4 @@ function lines(said) {
   return out;
 }
 
-module.exports = { MACHINE, readiness, machineCommand, lines };
+module.exports = { MACHINE, readiness, machineCommand, needs, dailyLimit, inUse, lines };

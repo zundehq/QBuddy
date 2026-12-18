@@ -77,6 +77,11 @@ ON_THIS_MACHINE = "no one: the model runs on this machine"
 ANTHROPIC_KEY = "sk-ant-"
 # List prices, US dollars a million tokens in and out, for a card whose harness gave no cost.
 LIST_PRICES = {"claude-opus-5-5": (4.0, 20.0)}
+# What QBuddy suggests for OpenAI when the developer names no model: the one that wrote QBuddy's first card through
+# the bridge (15 December 2026), at the prices noted for it then, US dollars a million tokens in and out. A provider's
+# prices change, and QBuddy does not read them: `qbuddy model` shows these, to be checked against OpenAI's own page,
+# and --price sets others. They are what each card is said to have cost, and what the daily limit counts.
+OPENAI_SUGGESTED = ("gpt-6.2-sol", (2.0, 10.0))
 # What one edit's session may do: one call of apply_edit, made again while it
 # waits for the approval, and nothing else.
 EDIT_POLICY_NAME = "edit"
@@ -129,6 +134,16 @@ def model_choice(folder=None):
     if not isinstance(said, dict) or said.get("provider") not in PROVIDERS or choice_problem(said):
         return {"provider": "anthropic", "model": DEFAULT_MODEL}
     return said
+
+
+def chose(folder=None):
+    """Whether the developer ever chose who writes the cards: until then QBuddy may ask."""
+    try:
+        with open(os.path.join(folder or state.folder(), MODEL_SETTINGS)) as file:
+            said = json.load(file)
+    except (OSError, ValueError):
+        return False
+    return isinstance(said, dict) and said.get("provider") in PROVIDERS and not choice_problem(said)
 
 
 def door_name(model):
@@ -299,9 +314,9 @@ def key_problem(choice, key):
         except (OSError, ValueError, AttributeError):
             host = None
         if host == "api.anthropic.com" and not key.startswith(ANTHROPIC_KEY):
-            return ("that is not one of Anthropic's keys, which begin sk-ant-, and cards are written by Anthropic, as "
-                    "QBuddy comes; nothing was sent. For another provider, choose it first: qbuddy model openai "
-                    "--name MODEL --price IN OUT, then qbuddy key model")
+            return ("that is not one of Anthropic's keys, which begin sk-ant-, and cards are written by Anthropic's "
+                    "model now; nothing was sent. For OpenAI's key, choose OpenAI first: qbuddy model openai, then "
+                    "qbuddy key model")
     elif key.startswith(ANTHROPIC_KEY):
         return (f"that is one of Anthropic's keys, and cards are written by {payee(choice)}; nothing was sent. "
                 "For Anthropic's: qbuddy model anthropic, then qbuddy key model")

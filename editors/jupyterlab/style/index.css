@@ -70,6 +70,8 @@
 .qbuddy-goal-form .qb-effects { border: 1px solid var(--jp-brand-color2); background: var(--jp-layout-color2); border-radius: 4px;
   padding: 8px 10px; }
 .qbuddy-goal-form .qb-effects ul { margin: 4px 0 0; padding-left: 18px; }
+.qbuddy-goal-form .qb-offline { margin-top: 4px; }
+.qbuddy-goal-form .qb-offline[hidden] { display: none; }
 .qbuddy-goal-form .qb-rank { margin-top: 6px; border: 1px solid var(--jp-border-color1); border-radius: 4px; padding: 6px 10px; }
 .qbuddy-goal-form .qb-rank-head { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
 .qbuddy-goal-form .qb-rank-table { width: 100%; border-collapse: collapse; margin: 6px 0; font-size: var(--jp-ui-font-size1); }

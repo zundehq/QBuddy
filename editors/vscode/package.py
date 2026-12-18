@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """Packs the extension into a .vsix with nothing but the standard library: no npm, no network.
 
-    python3 -I editors/vscode/package.py [OUT]     writes OUT, by default editors/vscode/qbuddy-VERSION.vsix
+    python3 -I editors/vscode/package.py [OUT] [--without-zunde]
+                                                   writes OUT, by default editors/vscode/qbuddy-VERSION.vsix
 
 Then: code --install-extension qbuddy-VERSION.vsix
 
@@ -15,10 +16,18 @@ The same files make the same package.
 QBuddy itself comes inside the package, in its folder `qbuddy/`: the launcher, the host service, the worker and the
 recipe of its image, what zunde's gateway is given, the companion's instructions and the tour, as the checkout holds
 them (its files that git does not ignore), so that the extension runs the QBuddy it was made with. The launcher keeps
-its mode, which VS Code keeps when it installs the package. The mark `qbuddy/.bundled` says that it came this way:
-such a QBuddy has no checkout of zunde's beside it, and looks for one at ~/zunde.
+its mode, which VS Code keeps when it installs the package. The mark `qbuddy/.bundled` says that it came this way.
+
+zunde comes inside it too, in `qbuddy/zunde-dist/` (decision 0029): its gateway and session runner, built from the
+commit QBuddy is pinned to for Linux on x86-64, and the files its session image is built from, each named in
+MANIFEST.json with its SHA-256. `bin/qbuddy zunde dist` makes that folder, from a checkout of zunde's, in QBuddy's
+cache; QBUDDY_ZUNDE_DIST names another. It is not one of the checkout's files, so the same files and the same
+zunde-dist make the same package. A file of it that is not as its manifest says stops the packing; so does having
+none, unless --without-zunde asks for a package whose QBuddy looks for a checkout of zunde's at ~/zunde.
 """
+import hashlib
 import json
+import os
 import posixpath
 import re
 import subprocess
@@ -30,17 +39,22 @@ from xml.sax.saxutils import escape, quoteattr
 HERE = Path(__file__).resolve().parent
 REPOSITORY = HERE.parents[1]
 FILES = ["package.json", "extension.js", "lib/model.js", "lib/present.js", "lib/goalform.js", "lib/install.js",
-         "walkthrough/machine.md", "walkthrough/image.md", "walkthrough/more.md"]
+         "lib/review.js", "walkthrough/machine.md", "walkthrough/image.md", "walkthrough/more.md"]
 PICTURES = {"images/tour.png": "assets/vscode-tour.png"}   # in the package: from the repository
 TYPES = {".json": "application/json", ".js": "application/javascript", ".md": "text/markdown", ".png": "image/png",
          ".txt": "text/plain", ".vsixmanifest": "text/xml", ".py": "text/x-python", ".mjs": "application/javascript",
          ".toml": "application/toml", ".yaml": "text/yaml", ".ipynb": "application/x-ipynb+json", ".sh": "text/x-sh",
-         ".svg": "image/svg+xml", ".csv": "text/csv", ".gz": "application/gzip", ".zip": "application/zip"}
+         ".svg": "image/svg+xml", ".csv": "text/csv", ".gz": "application/gzip", ".zip": "application/zip",
+         ".ts": "text/plain"}
 OTHER = "application/octet-stream"   # the type of any other kind of file
 BUNDLE = ["bin/qbuddy", "LICENSE", "host/qbuddy", "worker/qbuddy_worker", "sandbox", "zunde", "companion", "tour"]
 BUNDLED = "extension/qbuddy"     # where QBuddy is in the package
-MARK = (".bundled", "QBuddy, as it came inside an editor's extension. Its checkout of zunde is looked for at ~/zunde, "
-                    "or wherever QBUDDY_ZUNDE names.\n")
+MARK = (".bundled", "QBuddy, as it came inside an editor's extension. zunde came with it, in zunde-dist/, if that "
+                    "folder is here; QBUDDY_ZUNDE names a checkout of zunde's to use instead, and with neither, "
+                    "one is looked for at ~/zunde.\n")
+ZUNDE = "zunde-dist"             # where zunde is in the QBuddy of the package: where its host looks for it
+ZUNDE_MANIFEST = "MANIFEST.json"
+WITHOUT_ZUNDE = "--without-zunde"
 WHEN = (2026, 12, 14, 0, 0, 0)   # every file's time, so that the same files make the same package
 BRANCH = "main"                  # the links lead to the files as they are on the repository's main branch
 # A link or a picture; a link's text may be a picture, as a badge's is.
@@ -136,11 +150,54 @@ def bundle():
                    and not name.endswith(".pyc") and (REPOSITORY / name).is_file()})
 
 
-def executable(path):
-    """Whether the entry PATH of the package is a file of the checkout's that its owner may run."""
-    if not path.startswith(BUNDLED + "/"):
+def pinned():
+    """zunde's commit that QBuddy is pinned to, as its host names it."""
+    found = re.search(r'^PINNED = "([0-9a-f]{40})"$', (REPOSITORY / "host" / "qbuddy" / "zunde.py").read_text(), re.M)
+    if not found:
+        sys.exit("host/qbuddy/zunde.py does not say which commit of zunde's QBuddy is pinned to")
+    return found.group(1)
+
+
+def zunde_dist(folder=None):
+    """zunde as it comes inside a package: {its path under ZUNDE: its bytes}, the manifest among them. FOLDER: what
+    `bin/qbuddy zunde dist` made; by default where QBUDDY_ZUNDE_DIST names, or QBuddy's cache. The packing stops if
+    it is not there, is for another commit than QBuddy is pinned to, or holds a file that is not as its manifest says
+    or that its manifest does not name."""
+    commit = pinned()
+    cache = Path(os.environ.get("XDG_CACHE_HOME") or Path.home() / ".cache")
+    folder = Path(folder or os.environ.get("QBUDDY_ZUNDE_DIST") or cache / "qbuddy" / "zunde-dist" / commit[:7])
+    try:
+        raw = (folder / ZUNDE_MANIFEST).read_bytes()
+        manifest = json.loads(raw)
+        named = dict(manifest["files"])
+    except (OSError, ValueError, KeyError, TypeError):
+        sys.exit(f"zunde is not made for the package in {folder}: run `bin/qbuddy zunde dist`, or pack with "
+                 f"{WITHOUT_ZUNDE}")
+    if manifest.get("zunde") != commit:
+        sys.exit(f"{folder} holds zunde at {str(manifest.get('zunde'))[:7]}, and QBuddy is pinned to {commit[:7]}: "
+                 "run `bin/qbuddy zunde dist` again")
+    there = {path.relative_to(folder).as_posix() for path in folder.rglob("*") if path.is_file()} - {ZUNDE_MANIFEST}
+    if there != set(named):
+        sys.exit(f"{folder} does not hold exactly the files its manifest names: "
+                 f"{', '.join(sorted(there ^ set(named))[:5])}")
+    files = {}
+    for name, wanted in sorted(named.items()):
+        data = (folder / name).read_bytes()
+        if hashlib.sha256(data).hexdigest() != wanted:
+            sys.exit(f"{folder / name} is not the file its manifest names: run `bin/qbuddy zunde dist` again")
+        files[name] = data
+    files[ZUNDE_MANIFEST] = raw
+    return files
+
+
+def executable(path, bundled=BUNDLED):
+    """Whether the entry PATH of the package is a file its owner may run: one of the checkout's that is so, or one of
+    zunde's two programs. BUNDLED: where QBuddy is in the package."""
+    if not path.startswith(bundled + "/"):
         return False
-    source = REPOSITORY / path[len(BUNDLED) + 1:]
+    if path.startswith(f"{bundled}/{ZUNDE}/bin/"):
+        return True
+    source = REPOSITORY / path[len(bundled) + 1:]
     return source.is_file() and bool(source.stat().st_mode & 0o100)
 
 
@@ -152,8 +209,9 @@ def content_types(paths):
             f'"http://schemas.openxmlformats.org/package/2006/content-types">{types}</Types>\n')
 
 
-def contents(package):
-    """Each entry of the package, by its path in it, in order."""
+def contents(package, zunde=None):
+    """Each entry of the package, by its path in it, in order. ZUNDE: what zunde_dist() gave, to come inside it; None
+    for a package without."""
     readme = absolute_links((HERE / "README.md").read_text(), REPOSITORY,
                             HERE.relative_to(REPOSITORY).as_posix(), web(package))
     files = {"[Content_Types].xml": None, "extension.vsixmanifest": manifest(package)}
@@ -168,14 +226,26 @@ def contents(package):
     for name in bundle():
         files[f"{BUNDLED}/{name}"] = (REPOSITORY / name).read_bytes()
     files[f"{BUNDLED}/{MARK[0]}"] = MARK[1]
+    for name, data in (zunde or {}).items():
+        files[f"{BUNDLED}/{ZUNDE}/{name}"] = data
     files["[Content_Types].xml"] = content_types([path for path in files if path != "[Content_Types].xml"])
     return files
 
 
+def arguments(given, usage):
+    """(OUT or None, whether zunde is packed). Anything else stops the packing with how it is used: a misspelt
+    option would otherwise be taken for OUT, and name a package with zunde in it."""
+    named = [argument for argument in given if argument != WITHOUT_ZUNDE]
+    if len(named) > 1 or any(argument.startswith("-") for argument in named):
+        sys.exit(f"usage: {usage} [OUT] [{WITHOUT_ZUNDE}]")
+    return (Path(named[0]) if named else None), WITHOUT_ZUNDE not in given
+
+
 def main():
     package = json.loads((HERE / "package.json").read_text())
-    out = Path(sys.argv[1]) if len(sys.argv) > 1 else HERE / f"{package['name']}-{package['version']}.vsix"
-    entries = contents(package)
+    out, with_zunde = arguments(sys.argv[1:], "python3 -I editors/vscode/package.py")
+    out = out or HERE / f"{package['name']}-{package['version']}.vsix"
+    entries = contents(package, zunde_dist() if with_zunde else None)
     with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as vsix:
         for path, data in entries.items():
             entry = zipfile.ZipInfo(path, WHEN)

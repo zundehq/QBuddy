@@ -1,7 +1,7 @@
 """QBuddy in JupyterLab: the server part, which starts `qbuddy watch` for each project a notebook or file of it is
 open from, and passes its events to JupyterLab's pages; and the page's part, built into labextension/."""
 
-__version__ = "0.1.1"
+__version__ = "0.1.2"
 
 
 def _jupyter_labextension_paths():

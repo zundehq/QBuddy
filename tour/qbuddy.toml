@@ -1,6 +1,6 @@
 # A tour of QBuddy: six short lessons, five with a beginner's slip (README.md).
 [goal]
-device = "ibm_fez"            # the device the lessons are written for
+device = "ibm_fez"            # the device QBuddy reads the lessons for; they ask IBM for its least busy
 accuracy = 0.1                # close enough, for learning
 budget_resource_units = 1     # at most one QPU minute for any one program
 want = "learn"                # cards, once set up, explain the technique

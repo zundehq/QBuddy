@@ -4,7 +4,7 @@ from qiskit import QuantumCircuit
 from qiskit_ibm_runtime import QiskitRuntimeService, SamplerV2 as Sampler
 
 service = QiskitRuntimeService()
-backend = service.backend("ibm_fez")
+backend = service.least_busy(operational=True, simulator=False)
 
 qc = QuantumCircuit(3)
 qc.h([0, 1, 2])

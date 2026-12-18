@@ -5,6 +5,7 @@ pip into an environment of its own, where its `qbuddy` command runs it.
     python3 -I editors/jupyterlab/tests/test_package.py
 
 The wheel holds the page's part as `npm run build` made it, so these are skipped, and say why, when it is not built.
+zunde, here, is a stand-in for what `bin/qbuddy zunde dist` makes (editors/vscode/test/standin_dist.py).
 """
 import base64
 import email.parser
@@ -30,11 +31,27 @@ spec = importlib.util.spec_from_file_location("package", EXTENSION / "package.py
 package = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(package)
 VERSION = json.loads((EXTENSION / "package.json").read_text())["version"]
+sys.path.insert(0, str(REPOSITORY / "editors" / "vscode" / "test"))
+import standin_dist  # noqa: E402
+
+STANDIN = None
+
+
+def setUpModule():
+    global STANDIN
+    STANDIN = Path(tempfile.mkdtemp(prefix="qbuddy-standin-"))
+    standin_dist.make(STANDIN / "dist")
+    os.environ["QBUDDY_ZUNDE_DIST"] = str(STANDIN / "dist")
+
+
+def tearDownModule():
+    os.environ.pop("QBUDDY_ZUNDE_DIST", None)
+    shutil.rmtree(STANDIN, ignore_errors=True)
 
 
 def contents():
     try:
-        return package.contents(VERSION)
+        return package.contents(VERSION, package.vscode_packer().zunde_dist())
     except SystemExit as stopped:
         raise unittest.SkipTest(f"the wheel cannot be packed here: {stopped}")
 
@@ -84,7 +101,16 @@ class TheWheel(unittest.TestCase):
         packer = package.vscode_packer()
         inside = {name[len("qbuddy_jupyterlab/qbuddy/"):] for name in self.files
                   if name.startswith("qbuddy_jupyterlab/qbuddy/")}
-        self.assertEqual(inside, set(packer.bundle()) | {".bundled"})
+        zunde = {name for name in inside if name.startswith("zunde-dist/")}
+        self.assertEqual(inside - zunde, set(packer.bundle()) | {".bundled"})
+        # zunde, as VS Code's extension carries it: the files its manifest names, and the manifest.
+        manifest = json.loads(self.files["qbuddy_jupyterlab/qbuddy/zunde-dist/MANIFEST.json"])
+        self.assertEqual(zunde, {f"zunde-dist/{name}" for name in manifest["files"]} | {"zunde-dist/MANIFEST.json"})
+        self.assertEqual(manifest["zunde"], packer.pinned())
+        for name, digest in manifest["files"].items():
+            self.assertEqual(hashlib.sha256(self.files[f"qbuddy_jupyterlab/qbuddy/zunde-dist/{name}"]).hexdigest(),
+                             digest, name)
+        self.assertFalse([name for name in package.contents(VERSION) if "zunde-dist" in name], "none unless given")
         for name in ("bin/qbuddy", "host/qbuddy/cli.py", "host/qbuddy/doctor.py", "worker/qbuddy_worker/__init__.py",
                      "sandbox/Containerfile", "sandbox/effective-policy.yaml", "tour/3_no_measurement.ipynb", "LICENSE"):
             self.assertIn(name, inside)
@@ -164,11 +190,28 @@ class TheQBuddyInside(unittest.TestCase):
         self.assertEqual(said.stdout.strip(), str(self.package / "qbuddy" / "host"))
         self.assertTrue((self.package / "qbuddy" / ".bundled").is_file())
 
-    def test_only_the_launcher_inside_may_be_run(self):
+    def test_only_the_launcher_and_zundes_two_programs_inside_may_be_run(self):
         inside = self.package / "qbuddy"
         runnable = sorted(str(p.relative_to(inside)) for p in inside.rglob("*")
                           if p.is_file() and p.stat().st_mode & 0o100)
-        self.assertEqual(runnable, ["bin/qbuddy"])
+        self.assertEqual(runnable, ["bin/qbuddy", "zunde-dist/bin/gateway", "zunde-dist/bin/session-runner"])
+
+    def test_it_uses_the_zunde_that_came_with_it_with_no_checkout_anywhere(self):
+        code = ("from qbuddy import zunde; print(zunde.uses_dist()); print(zunde.check()); "
+                "print(zunde.program('gateway'))")
+        cache = self.folder / "cache"
+        cache.mkdir(mode=0o700, exist_ok=True)
+        environment = {k: v for k, v in os.environ.items() if k != "QBUDDY_ZUNDE"}
+        said = subprocess.run([str(self.env / "bin" / "python"), "-I", "-c",
+                               f"import sys; sys.path.insert(0, sys.argv[1]); {code}",
+                               str(self.package / "qbuddy" / "host")], capture_output=True, text=True,
+                              env={**environment, "HOME": str(self.folder), "XDG_CACHE_HOME": str(cache)})
+        self.assertEqual(said.returncode, 0, said.stderr)
+        used, commit, gateway = said.stdout.split()
+        self.assertEqual((used, commit), ("True", package.vscode_packer().pinned()))
+        self.assertEqual(subprocess.run([gateway], capture_output=True, text=True).stdout.strip(),
+                         "a stand-in for zunde's gateway")
+        self.assertTrue(gateway.startswith(str(cache)))
 
     def test_it_looks_for_zunde_at_home_and_where_qbuddy_zunde_names(self):
         code = "from qbuddy import zunde; print(zunde.checkout())"

@@ -16,6 +16,7 @@ const { Model, IN_FLIGHT, ENDED_WITHOUT } = require('./lib/model');
 const present = require('./lib/present');
 const goalform = require('./lib/goalform');
 const install = require('./lib/install');
+const review = require('./lib/review');
 
 const LINKED = ['qbuddy.apply', 'qbuddy.dismiss', 'qbuddy.showMore'];
 const sessions = new Map();   // folder -> Session
@@ -34,8 +35,10 @@ let panelTab = 'findings';    // the panel's tab: findings, goal, or cards (Card
 // The goal form: the folder it is for, 'goal' or 'setup' (a folder with no qbuddy.toml), what `qbuddy goal` printed,
 // why it could not be read, whether the developer has changed anything in it, and whether it is in the panel now (it
 // is then told what changes, not made again, so that what is typed stays).
-const goalView = { folder: null, mode: 'goal', described: null, why: null, dirty: false, shown: false, liveSaid: null };
-const cardsInfo = { model: null, hardware: null };  // what `qbuddy model` and `qbuddy hardware` printed
+const goalView = { folder: null, mode: 'goal', described: null, why: null, dirty: false, shown: false, liveSaid: null,
+  preset: null };   // preset: {device}, a device the form opens with in place of the file's
+// What `qbuddy model` and `qbuddy hardware` printed, and what `qbuddy doctor` says cards and jobs still need.
+const cardsInfo = { model: null, hardware: null, needs: null };
 const candidates = new Map(); // folder with no qbuddy.toml -> what `qbuddy goal` found: Qiskit programs to set up for
 const looked = new Set();     // the folders looked in for Qiskit programs
 const WALKTHROUGH = 'qbuddy.qbuddy#getStarted';
@@ -44,11 +47,20 @@ const TOUR_WALKTHROUGH_WAIT_MS = 15000;   // how long after the tour opens the w
 let bundled = null;           // the launcher of the QBuddy that came with the extension, or of the checkout it is run from
 let terminalPath = null;      // what the extension adds to the integrated terminals' environment
 let installing = null;        // the terminal QBuddy typed the command that installs Podman and OpenShell into
+let settingUp = null;         // the terminal a set-up command of QBuddy's asks its questions in
+let settingUpTimer = null;    // while it is open, what is set up is read again every few seconds
+let setUpBefore = null;       // what was set up when the command was run
 let building = null;          // the build of the sandbox's image, while it runs
 let offered = false;          // whether getting started was offered, after a watch could not start
 let memory = null;            // what VS Code keeps for the extension: whether this machine was found ready
 let remembered = null;        // the workspace's memento: the folders the developer said "Not now" for
 const notNowHere = new Set();
+// Asking for a review (lib/review.js): its buttons, and whether its notice is open.
+const REVIEW = 'Write a review';
+const REVIEW_LATER = 'Not now';
+const REVIEW_NEVER = "Don't ask again";
+let reviewAsking = false;
+let extensionId = 'qbuddy.qbuddy';
 const SEND = 'Send to IBM';
 const UNDO = 'Undo';
 const DONT = "Don't send";
@@ -165,9 +177,26 @@ class Session {
       if (this.model.take(event)) changed = true;
       // The lens waits for the figures of now two minutes at most: look again then, in case nothing else changes.
       if (event.event === 'hardware') setTimeout(schedule, 121000).unref();
+      if (event.event === 'devices') this.tellUnavailable();
       this.tell(event);
     }
     if (changed) schedule();
+  }
+
+  // The goal's device is offline, or not one the instance offers, as IBM lists its devices now: said once for the
+  // device, with the least busy one online to use in its place. One click writes it in qbuddy.toml.
+  async tellUnavailable() {
+    const device = this.model.goal && this.model.goal.device;
+    const why = goalform.unavailable(this.model.live(), device);
+    if (!why || this.toldUnavailable === device) return;
+    this.toldUnavailable = device;
+    const least = this.model.leastBusy && this.model.leastBusy !== device ? this.model.leastBusy : null;
+    const use = least ? `Use ${least}` : null;
+    const choice = await vscode.window.showWarningMessage(`QBuddy: ${device}, the goal's device, ` +
+      `${why === 'offline' ? 'is offline now: IBM runs no job on it until it is back' : 'is not a device your IBM instance offers'}.` +
+      `${least ? ` ${least} is the least busy device online.` : ''}`, ...[use, 'Open the goal'].filter(Boolean));
+    if (use && choice === use) useDevice(this.folder, least);
+    else if (choice === 'Open the goal') openGoal(this.folder, 'goal', least ? { device: least } : null);
   }
 
   // What needs saying to the developer, beyond what is shown: an offer's question, a job's result or end, a line
@@ -319,9 +348,12 @@ function refresh() {
   let written = 0;
   let writing = 0;
   let found = 0;
+  let own = 0;                 // findings in the developer's own code: not the tour's
   for (const session of sessions.values()) {
+    const tour = review.isTour(session.folder);
     for (const item of session.model.items()) {
       found += 1;
+      if (!tour) own += 1;
       const now = present.stage(item);
       if (now === 'written') written += 1;
       if (now === 'writing') writing += 1;
@@ -341,6 +373,48 @@ function refresh() {
   for (const { uri, list } of byUri.values()) diagnostics.set(uri, list);
   showStatus(found, written, writing);
   renderPanel();
+  if (own) askForReview();
+}
+
+// QBuddy has shown findings in the developer's own code: the day is counted, and on the third such day QBuddy asks for
+// a review, with "Not now" and "Don't ask again" (lib/review.js says when, and how often). Nothing of it is sent.
+function askForReview() {
+  if (!memory || reviewAsking || ending) return;
+  const today = review.day();
+  const counted = review.counted(memory.get('review'), today);
+  if (counted) memory.update('review', counted);
+  const kept = counted || memory.get('review');
+  if (!review.due(kept, today)) return;
+  reviewAsking = true;
+  memory.update('review', review.asking(kept, today));
+  vscode.window.showInformationMessage('QBuddy has marked findings in your own code on three days now. If it has ' +
+    'helped, a review tells the next developer what to expect.', REVIEW, REVIEW_LATER, REVIEW_NEVER)
+    .then((choice) => {
+      reviewAsking = false;
+      const answer = choice === REVIEW ? 'review' : choice === REVIEW_NEVER ? 'never' : 'later';
+      memory.update('review', review.answered(memory.get('review'), answer));
+      if (answer === 'review') openReviewPage();
+    }, () => { reviewAsking = false; });
+}
+
+// Where a review is written: the page VS Code itself links an extension's stars to, made from the gallery its product
+// file names. In an editor built from VS Code's code with a gallery of its own, or with no such file, QBuddy's page
+// in the editor's Extensions view is opened instead.
+function openReviewPage() {
+  let items = null;
+  if (['vscode', 'vscode-insiders'].includes(vscode.env.uriScheme)) {
+    try {
+      const product = JSON.parse(fs.readFileSync(path.join(vscode.env.appRoot, 'product.json'), 'utf8'));
+      items = product.extensionsGallery && product.extensionsGallery.itemUrl;
+    } catch (error) {
+      items = null;
+    }
+  }
+  if (typeof items === 'string' && items.startsWith('https://')) {
+    vscode.env.openExternal(vscode.Uri.parse(`${items}?itemName=${extensionId}&ssr=false#review-details`));
+  } else {
+    vscode.commands.executeCommand('extension.open', extensionId);
+  }
 }
 
 function spendOf() {
@@ -509,7 +583,12 @@ function renderPanel() {
 // What the goal form is told by the folder's watch: the devices and their queues, and each program's device.
 function liveFor(folder) {
   const session = folder && sessions.get(folder);
-  return session ? session.model.live() : { hardware: false, devices: null, leastBusy: null, programs: [] };
+  if (session) return session.model.live();
+  // A folder not watched yet, being set up: the devices are the IBM instance's, not a folder's, so those another
+  // watch of this window listed are the ones this folder would be offered too.
+  const listed = [...sessions.values()].map((s) => s.model.live()).find((live) => live.hardware && Array.isArray(live.devices));
+  return { hardware: Boolean(listed), devices: listed ? listed.devices : null, leastBusy: listed ? listed.leastBusy : null,
+    programs: [] };
 }
 
 // The tabs' parts: the goal's problems above the findings, the goal form, and Cards & hardware.
@@ -520,7 +599,8 @@ function partsNow() {
     for (const p of session.model.goalProblems) problems.push(several ? `${path.basename(session.folder)}: ${p}` : p);
   }
   return { tab: panelTab, problems, goal: goalPart(),
-    cards: { spend: spendOf(), model: cardsInfo.model, hardware: hardwareInfo() } };
+    cards: { spend: spendOf(), model: cardsInfo.model, hardware: hardwareInfo(), needs: cardsInfo.needs,
+      limit: cardsInfo.needs ? cardsInfo.needs.daily_usd : undefined } };
 }
 
 function goalPart() {
@@ -544,7 +624,7 @@ function goalPart() {
   } else if (!goalView.described) {
     body = '<p class="quiet">Reading qbuddy.toml…</p>';
   } else {
-    body = goalform.formHtml(goalView.described, liveFor(folder), goalView.mode, true);
+    body = goalform.formHtml(goalView.described, liveFor(folder), goalView.mode, true, goalView.preset);
   }
   return { html: `<section class="qb-tab">${head}${pick}${body}</section>`,
     data: goalView.described && !goalView.why ? { described: goalView.described, live: liveFor(folder), mode: goalView.mode } : null };
@@ -553,10 +633,13 @@ function goalPart() {
 function hardwareInfo() {
   const on = Boolean(vscode.workspace.getConfiguration('qbuddy').get('hardware'));
   const window = [...sessions.values()].map((s) => s.model.window).find(Boolean);
+  const said = cardsInfo.hardware || {};
   if (window && typeof window.ceiling_s === 'number') {
-    return { on, ceiling_s: window.ceiling_s, used_s: window.used_s, reserved_s: window.reserved_s };
+    // A watch with hardware on has IBM's key and an instance, or it would not be on.
+    return { on, ceiling_s: window.ceiling_s, used_s: window.used_s, reserved_s: window.reserved_s,
+      key_kept: said.key_kept, instance_set: said.instance_set };
   }
-  return Object.assign({ on }, cardsInfo.hardware || {});
+  return Object.assign({ on }, said);
 }
 
 // The folder the goal form is for: the one worked in, else the first QBuddy watches, else one to set up.
@@ -570,10 +653,10 @@ function defaultGoalFolder() {
 // Opens the goal form for FOLDER: the goal as qbuddy.toml says it, or the setup of a folder that has none. With
 // hardware on, the watch lists the devices again, so that their queues are of now, and ranks them for the goal's
 // programs (decision 0026).
-function openGoal(folder, mode) {
+function openGoal(folder, mode, preset = null) {
   folder = folder || defaultGoalFolder();
   Object.assign(goalView, { folder, mode: mode || (folder && !sessions.has(folder) && candidates.has(folder) ? 'setup' : 'goal'),
-    described: null, why: null, dirty: false, shown: false });
+    described: null, why: null, dirty: false, shown: false, preset });
   const session = folder && sessions.get(folder);
   if (session && session.model.hardware) {
     session.send({ command: 'devices' });
@@ -613,16 +696,20 @@ async function saveGoal(changes, digest, setup) {
   const done = await qbuddyRun(['goal', folder, '--set', JSON.stringify(changes), '--digest', digest]);
   let said = null;
   try { said = JSON.parse(done.stdout); } catch (error) { /* said below */ }
-  if (!said || said.written === false) {
-    const why = said ? said.why : (done.stderr || done.error || 'qbuddy goal printed nothing').trim().replace(/^qbuddy: /, '');
+  if (!said || said.saved === false || said.written === false) {
+    const why = (said && said.why) || (done.stderr || done.error || 'qbuddy goal printed nothing').trim().replace(/^qbuddy: /, '');
     vscode.window.showWarningMessage(`QBuddy did not save the goal: ${why}`);
     if (/since the form read it|is gone|was made/.test(why)) loadGoal();
     return;
   }
-  const n = said.goal ? said.goal.run.length : 0;
-  goalView.described = said;
+  const n = said.goal && Array.isArray(said.goal.run) ? said.goal.run.length : 0;
   goalView.dirty = false;
   goalView.shown = false;
+  goalView.preset = null;
+  // The answer is the file as it is now, which the form shows next. A qbuddy that answers without it (one from
+  // before 0.1.2, named in the settings) is asked for the file again: the form is never made from less.
+  if (said.written && typeof said.written === 'object') goalView.described = said;
+  else loadGoal();
   if (setup) {
     candidates.delete(folder);
     goalView.mode = 'goal';
@@ -637,19 +724,144 @@ async function saveGoal(changes, digest, setup) {
 }
 
 // What `qbuddy model` and `qbuddy hardware` print, for the Cards & hardware tab: who writes the cards and whether
-// their key is kept, and the ceiling of QPU time. The IBM instance is not shown.
+// their key is kept, the ceiling of QPU time, and whether IBM's key and an instance are set. The IBM instance itself
+// is not kept or shown. And what `qbuddy doctor` says cards and jobs still need. Resolves when all is read.
 function loadCardsInfo() {
-  Promise.all([qbuddyRun(['model']), qbuddyRun(['hardware'])]).then(([model, hardware]) => {
+  const read = Promise.all([qbuddyRun(['model']), qbuddyRun(['hardware'])]).then(([model, hardware]) => {
     try {
       const m = JSON.parse(model.stdout);
-      cardsInfo.model = { provider: m.provider, model: m.model, provider_name: m.provider_name, key_kept: m.key_kept };
+      cardsInfo.model = { provider: m.provider, model: m.model, provider_name: m.provider_name, key_kept: m.key_kept,
+        suggested: m.suggested && typeof m.suggested === 'object' ? m.suggested : {} };
     } catch (error) { cardsInfo.model = null; }
     try {
       const h = JSON.parse(hardware.stdout);
-      cardsInfo.hardware = { ceiling_s: h.window_ceiling_seconds, used_s: h.used_s, reserved_s: h.reserved_s };
+      cardsInfo.hardware = { ceiling_s: h.window_ceiling_seconds, used_s: h.used_s, reserved_s: h.reserved_s,
+        key_kept: typeof h.key_kept === 'boolean' ? h.key_kept : undefined, instance_set: Boolean(h.instance) };
     } catch (error) { cardsInfo.hardware = null; }
     if (panelTab === 'cards') schedule();
   });
+  const examined = examine(false).then((said) => {
+    cardsInfo.needs = said ? install.needs(said) : null;
+    if (panelTab === 'cards') schedule();
+  });
+  return Promise.all([read, examined]);
+}
+
+// Who writes the cards, chosen in the tab: `qbuddy model anthropic` or `qbuddy model openai`, each with the model
+// QBuddy suggests. Every watch starts again to use it.
+async function chooseProvider(provider) {
+  const done = await qbuddyRun(['model', provider]);
+  let said = null;
+  try { said = JSON.parse(done.stdout); } catch (error) { /* said below */ }
+  if (!said || done.error) {
+    vscode.window.showWarningMessage(`QBuddy: who writes the cards was not changed: ${(done.stderr || done.error ||
+      'qbuddy model printed nothing').trim().replace(/^qbuddy: /, '')}`);
+    return;
+  }
+  await loadCardsInfo();
+  stopAll().then(startAll);
+  const keep = `Keep ${provider === 'openai' ? 'OpenAI' : 'Anthropic'}’s key…`;
+  const choice = await vscode.window.showInformationMessage(`QBuddy: cards are now written by ${said.model}. ` +
+    `${present.whoIsPaid(said.provider_name)}${said.key_kept ? '' : ' No key is kept for it yet.'}`,
+    ...(said.key_kept ? [] : [keep]));
+  if (choice === keep) setUpInTerminal('cards');
+}
+
+// What is set up for cards and jobs, in a line: read when a set-up command is run, and again while its terminal is
+// open, to see when it has changed.
+const SETUP_CHECK_MS = 4000;   // while a set-up command's questions may be being answered in a terminal
+
+// What a watch would take of what is set up, as one text to compare: of each part only once it is ready, so that
+// a watch is not started again for a key kept before its daily limit, or for IBM's key before its instance.
+function setUpNow() {
+  const m = cardsInfo.model || {};
+  const h = cardsInfo.hardware || {};
+  const needs = cardsInfo.needs || {};
+  const ready = needs.ready || {};
+  return JSON.stringify([needs.in_use || null, ready.cards ? [m.provider, m.model] : null,
+    ready.jobs ? [h.ceiling_s] : null, ready]);
+}
+
+// One of QBuddy's set-up commands, run in a terminal of its own, where QBuddy asks its questions one at a time: who
+// writes the cards, the daily limit, the key (typed there, not shown, and never seen by the extension); or IBM's key,
+// the instance's CRN and the ceiling. While the terminal is open, what is set up is read again every few seconds:
+// when it changes, every watch starts again to use it, and the developer is told what is ready.
+async function setUpInTerminal(what) {
+  await loadCardsInfo();
+  const kept = cardsInfo.hardware && cardsInfo.hardware.key_kept;
+  const command = what === 'cards' ? 'key model' : what === 'zunde' ? 'zunde build' : kept ? 'hardware' : 'key ibm';
+  const mine = bundled && !vscode.workspace.getConfiguration('qbuddy').get('command');
+  const quoted = `'${qbuddyCommand().replace(/'/g, "'\\''")}'`;
+  if (!settingUp || settingUp.exitStatus !== undefined) {
+    settingUp = vscode.window.createTerminal({ name: 'QBuddy: set up', env: mine
+      ? { PATH: `${path.dirname(bundled)}${path.delimiter}${process.env.PATH || ''}` } : undefined });
+  }
+  setUpBefore = setUpNow();
+  settingUp.show();
+  settingUp.sendText(`${mine ? 'qbuddy' : quoted} ${command}`, true);
+  clearInterval(settingUpTimer);
+  let ticks = 0;
+  settingUpTimer = setInterval(() => {
+    if (!settingUp || ++ticks > 450) {   // half an hour
+      clearInterval(settingUpTimer);
+      return;
+    }
+    setUpChanged();
+  }, SETUP_CHECK_MS);
+  if (settingUpTimer.unref) settingUpTimer.unref();
+}
+
+// What is set up is read again; if it differs from when the set-up command was run, the watches start again, and
+// what has become ready is said, each part once.
+async function setUpChanged() {
+  const before = setUpBefore;
+  if (before === null) return;
+  const was = JSON.parse(before)[3] || {};
+  await loadCardsInfo();
+  const now = setUpNow();
+  if (now === before || setUpBefore !== before) return;
+  setUpBefore = now;
+  stopAll().then(startAll);
+  const ready = (cardsInfo.needs && cardsInfo.needs.ready) || {};
+  if (ready.cards && !was.cards) {
+    const limit = cardsInfo.needs.daily_usd;
+    vscode.window.showInformationMessage(limit === null
+      ? 'QBuddy: cards are set up, and none is asked for by itself: no daily limit is set. Choose one under Cards & ' +
+        'hardware.'
+      : 'QBuddy: cards are set up. QBuddy has started again to use them: a card is written for each finding that ' +
+        `matters, up to ${typeof limit === 'number' ? `$${limit.toFixed(2)} a day` : 'your daily limit'}.`,
+    'Show Cards & hardware').then((choice) => { if (choice) showPanel(null, null, 'cards'); });
+  }
+  if (ready.jobs && !was.jobs) {
+    const on = Boolean(vscode.workspace.getConfiguration('qbuddy').get('hardware'));
+    vscode.window.showInformationMessage('QBuddy: IBM’s hardware is set up. ' + (on ? 'Jobs are on: each is sent only ' +
+      'after your yes.' : 'Jobs stay off until you turn them on; each is then sent only after your yes.'),
+      ...(on ? [] : ['Turn on jobs'])).then((choice) => { if (choice && !vscode.workspace.getConfiguration('qbuddy').get('hardware')) toggleHardware(); });
+  }
+}
+
+// The goal's device changed to DEVICE with one click, from the notice that the goal's is offline: written by
+// `qbuddy goal --set`, as the form's own save is.
+async function useDevice(folder, device) {
+  const file = path.join(folder, 'qbuddy.toml');
+  if (vscode.workspace.textDocuments.some((d) => d.uri.scheme === 'file' && d.uri.fsPath === file && d.isDirty)) {
+    openGoal(folder, 'goal', { device });   // the file has changes not saved in its editor: the form says so on saving
+    return;
+  }
+  const read = await qbuddyRun(['goal', folder]);
+  let described = null;
+  try { described = JSON.parse(read.stdout); } catch (error) { /* said below */ }
+  const done = described && described.digest ? await qbuddyRun(['goal', folder, '--set',
+    JSON.stringify({ goal: { device } }), '--digest', described.digest]) : null;
+  let said = null;
+  try { said = done ? JSON.parse(done.stdout) : null; } catch (error) { /* said below */ }
+  if (!said || said.saved === false || said.written === false) {
+    vscode.window.showWarningMessage(`QBuddy did not change the device: ${(said && said.why) || 'the goal could not be ' +
+      'read'}. Change it in the goal's form.`, 'Open the goal').then((choice) => { if (choice) openGoal(folder, 'goal', { device }); });
+    return;
+  }
+  vscode.window.setStatusBarMessage(`QBuddy: the goal's device is now ${device}; reading the programs again`, 6000);
+  if (goalView.folder === folder && panelTab === 'goal' && !goalView.dirty) loadGoal();
 }
 
 function toggleHardware() {
@@ -711,6 +923,7 @@ function onPanelMessage(message) {
     }
     goalView.shown = false;   // made again from the file: what was typed is gone
     goalView.dirty = false;
+    goalView.preset = null;
     renderPanel();
   } else if (message.do === 'rankDevices' && goalView.folder) {
     const session = sessions.get(goalView.folder);
@@ -722,6 +935,10 @@ function onPanelMessage(message) {
     else if (/^\d+$/.test(message.value)) applyLimit(message.value);
   } else if (message.do === 'hardware') {
     toggleHardware();
+  } else if (message.do === 'provider' && ['anthropic', 'openai'].includes(message.value)) {
+    chooseProvider(message.value);
+  } else if (message.do === 'setup' && ['cards', 'jobs', 'zunde'].includes(message.value)) {
+    setUpInTerminal(message.value);
   } else if (message.do === 'choose' && typeof message.item === 'string') {
     chosen = message.item;
     renderPanel();
@@ -1192,6 +1409,9 @@ function applyLimit(value) {
     }
     vscode.window.showInformationMessage(`QBuddy: ${limitSaid(stdout)} QBuddy starts again to use it.`);
     stopAll().then(startAll);
+    // The tab shows the limit as it is set; and a set-up terminal still open does not start the watches a second
+    // time for it.
+    loadCardsInfo().then(() => { if (setUpBefore !== null) setUpBefore = setUpNow(); });
   });
 }
 
@@ -1205,6 +1425,8 @@ function activate(context) {
   goalStatus.command = 'qbuddy.editGoal';
   remembered = context.workspaceState || null;
   memory = context.globalState || null;
+  extensionId = (context.extension && context.extension.id) || 'qbuddy.qbuddy';
+  reviewAsking = false;
   offered = false;
   bundled = findBundled(context.extensionPath);
   terminalPath = context.environmentVariableCollection || null;
@@ -1243,10 +1465,17 @@ function activate(context) {
     vscode.commands.registerCommand('qbuddy.install.machine', () => installMachine()),
     vscode.commands.registerCommand('qbuddy.install.image', () => buildImage()),
     vscode.commands.registerCommand('qbuddy.install.tour', (from) => openTour(from === 'walkthrough')),
+    vscode.commands.registerCommand('qbuddy.setup.cards', () => setUpInTerminal('cards')),
+    vscode.commands.registerCommand('qbuddy.setup.jobs', () => setUpInTerminal('jobs')),
     vscode.window.onDidCloseTerminal((terminal) => {
       if (terminal === installing) {
         installing = null;
         examine(false);
+      }
+      if (terminal === settingUp) {
+        settingUp = null;
+        clearInterval(settingUpTimer);
+        setUpChanged().then(() => { setUpBefore = null; });
       }
     }),
     vscode.workspace.onDidChangeWorkspaceFolders(() => startAll()),
@@ -1273,7 +1502,14 @@ function deactivate() {
   ending = true;
   clearTimeout(pending);
   pending = null;
+  // What is set up is no longer read again: a watch is not started for an extension that has ended. Its set-up
+  // terminal is VS Code's to keep or close; a QBuddy activated again opens its own.
+  clearInterval(settingUpTimer);
+  settingUpTimer = null;
+  setUpBefore = null;
+  settingUp = null;
   return stopAll();
 }
 
-module.exports = { activate, deactivate };
+// setUpChanged: what the set-up terminal's timer does, for a test to do without waiting for it.
+module.exports = { activate, deactivate, setUpChanged };

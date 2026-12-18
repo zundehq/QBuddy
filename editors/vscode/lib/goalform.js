@@ -15,6 +15,9 @@ function goalForm() {
       'Cards are brief: change, evidence, cost.'],
   ];
   const DEVICE = /^ibm_[a-z0-9_]{1,60}$/;
+  // Devices of IBM's that QBuddy's sandbox has a stand-in for, offered while the instance's own list is not known:
+  // with jobs on, the list is the instance's, with which of them is online.
+  const KNOWN = ['ibm_kingston', 'ibm_fez', 'ibm_marrakesh', 'ibm_torino'];
   const DATE = /^\d{4}-\d{2}-\d{2}$/;
   const OTHER = '\u0000other';
   const NAMES = { device: 'device', accuracy: 'accuracy', budget_resource_units: 'budget_resource_units',
@@ -55,15 +58,34 @@ function goalForm() {
     };
   }
 
-  // A new folder's values: the files that use a primitive of Qiskit's, and the device the code names most.
+  // The devices the instance offers that are online now, by name; null while its list is not known.
+  function onlineNow(live) {
+    return live && Array.isArray(live.devices) ? new Set(live.devices.filter((d) => d.online).map((d) => d.name)) : null;
+  }
+
+  // Why DEVICE runs no job now, with the instance's list known: 'offline', 'not offered', or null.
+  function unavailable(live, device) {
+    const online = onlineNow(live);
+    if (!online || !device || online.has(device)) return null;
+    return live.devices.some((d) => d.name === device) ? 'offline' : 'not offered';
+  }
+
+  // The device a new folder starts with: the one its code names most, if it is online or the instance's list is
+  // not known; else the least busy one online; else, with no list, the first QBuddy knows.
+  function defaultDevice(described, live) {
+    const named = new Map();
+    for (const f of (described && described.files) || []) if (f.device) named.set(f.device, (named.get(f.device) || 0) + 1);
+    const most = [...named.entries()].sort((a, b) => b[1] - a[1])[0];
+    const least = (live && live.leastBusy) || null;
+    if (most && !(unavailable(live, most[0]) && least)) return most[0];
+    return least || KNOWN[0];
+  }
+
+  // A new folder's values: the files that use a primitive of Qiskit's, and the device (defaultDevice).
   function setupValues(described, live) {
     const files = (described && described.files) || [];
     const run = files.filter((f) => f.qiskit && f.primitive).map((f) => f.path);
-    const named = new Map();
-    for (const f of files) if (f.device) named.set(f.device, (named.get(f.device) || 0) + 1);
-    let device = [...named.entries()].sort((a, b) => b[1] - a[1])[0];
-    device = device ? device[0] : (live && live.leastBusy) || '';
-    return { device, accuracy: '0.1', budget: '', deadline: '', want: 'learn',
+    return { device: defaultDevice(described, live), accuracy: '0.1', budget: '', deadline: '', want: 'learn',
       run: run.length ? run : files.filter((f) => f.qiskit).map((f) => f.path), drop: [] };
   }
 
@@ -73,7 +95,7 @@ function goalForm() {
     const wrong = {};
     const goal = {};
     const build = {};
-    if (!DEVICE.test(values.device || '')) wrong.device = 'A device as IBM names it, such as ibm_fez.';
+    if (!DEVICE.test(values.device || '')) wrong.device = 'Type a device as IBM names it, such as ibm_kingston.';
     goal.device = values.device || '';
     const accuracy = String(values.accuracy || '').trim();
     goal.accuracy = accuracy === '' ? null : Number(accuracy);
@@ -195,7 +217,20 @@ function goalForm() {
       if (f.device) add(f.device, `${f.device} · named in ${f.path}` + (devices ? ', not offered by your instance' : ''));
     }
     if (chosen && DEVICE.test(chosen)) add(chosen, chosen);
+    if (!devices) for (const name of KNOWN) add(name, name);
     return choices;
+  }
+
+  // What the form says under the device when the one chosen runs no job now, as HTML, with the least busy one online
+  // to use in its place; '' when it is online, or the instance's list is not known.
+  function unavailableHtml(live, chosen) {
+    const why = unavailable(live, chosen);
+    if (!why) return '';
+    const least = live.leastBusy && live.leastBusy !== chosen ? live.leastBusy : null;
+    return `<span class="qb-warn">${escapeHtml(chosen)} ${why === 'offline' ? 'is offline now: IBM runs no job on it ' +
+      'until it is back' : 'is not a device your IBM instance offers'}.</span>` + (least
+      ? ` <button type="button" class="qb-pill" data-use="${escapeHtml(least)}">Use ${escapeHtml(least)}, the least ` +
+        'busy online</button>' : '');
   }
 
   const ranked = (live) => Boolean(live && live.ranking && live.ranking.state === 'ranked');
@@ -289,10 +324,12 @@ function goalForm() {
   }
 
   // The form, every word escaped. MODE: 'goal', or 'setup' for a folder with no qbuddy.toml. BUTTONS: whether the
-  // form has its own Save and Cancel (VS Code), or its dialog's (JupyterLab).
-  function formHtml(described, live, mode = 'goal', buttons = true) {
+  // form has its own Save and Cancel (VS Code), or its dialog's (JupyterLab). PRESET: {device}, a device the form
+  // opens with in place of the file's, for the developer to save or not.
+  function formHtml(described, live, mode = 'goal', buttons = true, preset = null) {
     const setup = mode === 'setup';
     const values = setup ? setupValues(described, live) : initial(described);
+    if (preset && typeof preset.device === 'string' && DEVICE.test(preset.device)) values.device = preset.device;
     const editable = setup || !described || described.editable !== false;
     const off = editable ? '' : ' disabled';
     const problems = ((described && described.problems) || []).map((p) => {
@@ -308,9 +345,7 @@ function goalForm() {
     const options = choices.map((c) => `<option value="${escapeHtml(c.name)}"${c.name === values.device ? ' selected' : ''}>` +
       `${escapeHtml(c.label)}</option>`).join('') +
       `<option value="${OTHER}"${choices.length ? '' : ' selected'}>Another device…</option>`;
-    const deviceHint = live && Array.isArray(live.devices)
-      ? 'The devices your IBM instance offers, with the jobs waiting at each. A queue is jobs, not time: IBM gives no wait.'
-      : 'Turn on jobs on IBM’s hardware to see which devices are online, how busy, and which is best for your programs.';
+    const deviceHint = deviceHintOf(live);
     const presets = PRESETS.map(([label, value]) => `<button type="button" class="qb-pill" data-preset="${value}"` +
       ` aria-pressed="false"${off}>${label} <span>${value}</span></button>`).join('');
     const wants = WANTS.map(([id, title, hint, setupTitle, setupHint]) => `<label class="qb-choice">` +
@@ -334,6 +369,7 @@ ${banner}${blocked}
  value="${choices.length ? '' : escapeHtml(values.device)}"${choices.length ? ' hidden' : ''}${off}>
 <span class="qb-hint" data-hint="device">${escapeHtml(deviceHint)}</span>
 <span class="qb-warn" data-warn="device" hidden></span>
+<div class="qb-offline" data-offline${unavailableHtml(live, values.device) ? '' : ' hidden'}>${unavailableHtml(live, values.device)}</div>
 <div class="qb-rank" data-rank${rankingHtml(live, values.device) ? '' : ' hidden'}>${rankingHtml(live, values.device)}</div></div>
 <div class="qb-field"><label class="qb-label" for="qb-accuracy">${n(3, setup ? 'How close is close enough?' : 'Accuracy')}</label>
 <div class="qb-row">${presets}<input id="qb-accuracy" data-field="accuracy" inputmode="decimal" placeholder="none"
@@ -356,6 +392,13 @@ ${buttons ? `<div class="qb-actions"><button type="submit" data-act="save" disab
 <button type="button" class="secondary" data-act="cancel">${setup ? 'Not now' : 'Cancel'}</button>
 ${described && described.exists ? '<a href="#" data-act="open">Open qbuddy.toml</a>' : ''}</div>` : ''}
 </form>`;
+  }
+
+  function deviceHintOf(live) {
+    return live && Array.isArray(live.devices)
+      ? 'The devices your IBM instance offers, with the jobs waiting at each. A queue is jobs, not time: IBM gives no wait.'
+      : 'QBuddy reads your programs against this device. With jobs on IBM’s hardware turned on, it shows which ' +
+        'devices are online, how busy, and which is best for your programs.';
   }
 
   // The new file's settings, for the setup's preview: as QBuddy's host writes them.
@@ -430,11 +473,18 @@ ${described && described.exists ? '<a href="#" data-act="open">Open qbuddy.toml<
       runHint.textContent = now.wrong.run || 'QBuddy runs these in its sandbox, with IBM replaced, to find the programs they make.';
       runHint.classList.toggle('qb-wrong', Boolean(now.wrong.run));
       const other = otherDevices(context.described, live, now.values.device, now.values.run);
-      const warn = now.wrong.device && (select.value !== OTHER || now.values.device) ? now.wrong.device
+      const warn = now.wrong.device ? now.wrong.device
         : other.length ? other.map((o) => `${o.files.slice(0, 2).join(', ')}${o.files.length > 2 ? ` and ${o.files.length - 2} more` : ''} ` +
           `compile${o.files.length === 1 ? 's' : ''} for ${o.device}`).join('; ') +
           `. With the goal on ${now.values.device}, QBuddy says each such program is for another device: change the code too.` : '';
       show('[data-warn="device"]', warn);
+      const offline = form.querySelector('[data-offline]');
+      const offlineNow = now.wrong.device ? '' : unavailableHtml(live, now.values.device);
+      if (offline && offline.dataset.shown !== offlineNow) {
+        offline.innerHTML = offlineNow;
+        offline.dataset.shown = offlineNow;
+        offline.hidden = !offlineNow;
+      }
       const rank = form.querySelector('[data-rank]');
       const rankNow = rankingHtml(live, now.values.device);
       if (rank.dataset.shown !== rankNow) {
@@ -495,16 +545,15 @@ ${described && described.exists ? '<a href="#" data-act="open">Open qbuddy.toml<
         select.innerHTML = choices.map((c) => `<option value="${escapeHtml(c.name)}"${c.name === chosen ? ' selected' : ''}>` +
           `${escapeHtml(c.label)}</option>`).join('') + `<option value="${OTHER}">Another device…</option>`;
         if (!choices.some((c) => c.name === chosen)) select.value = OTHER;
-        show('[data-hint="device"]', live && Array.isArray(live.devices)
-          ? 'The devices your IBM instance offers, with the jobs waiting at each. A queue is jobs, not time: IBM gives no wait.'
-          : 'Turn on jobs on IBM’s hardware to see which devices are online, how busy, and which is best for your programs.');
+        show('[data-hint="device"]', deviceHintOf(live));
         update();
       },
     };
   }
 
-  return { PRESETS, WANTS, OTHER, escapeHtml, initial, setupValues, parsed, changesOf, anyChange, effectsOf,
-    deviceChoices, otherDevices, fileNote, formHtml, previewLines, wire, shareOf, rankingHtml };
+  return { PRESETS, WANTS, OTHER, KNOWN, escapeHtml, initial, setupValues, defaultDevice, unavailable, unavailableHtml,
+    parsed, changesOf, anyChange, effectsOf, deviceChoices, otherDevices, fileNote, formHtml, previewLines, wire,
+    shareOf, rankingHtml };
 }
 
 const api = goalForm();

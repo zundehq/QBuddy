@@ -5,7 +5,7 @@ from qiskit.transpiler import generate_preset_pass_manager
 from qiskit_ibm_runtime import QiskitRuntimeService, SamplerV2 as Sampler
 
 service = QiskitRuntimeService()
-backend = service.backend("ibm_fez")
+backend = service.least_busy(operational=True, simulator=False)
 
 qc = QuantumCircuit(3, 2)
 qc.h(0)

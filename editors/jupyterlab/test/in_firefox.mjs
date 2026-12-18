@@ -5,7 +5,7 @@
 //
 // It opens URL (a notebook in JupyterLab), waits for QBuddy's marks in its cells, opens QBuddy's panel, hovers over a
 // mark, and writes what it found to OUT.json: the marks, the panel's text, the tooltip's text and any errors the page
-// logged. With `edit`, it then runs the notebook, as a developer would before saving it, waits for a card's edit to be
+// logged; with no mode, it then looks at QBuddy's question of how it has gone (aReview). With `edit`, it then runs the notebook, as a developer would before saving it, waits for a card's edit to be
 // checked, presses Apply the edit in QBuddy's panel, and then Undo in the notice that follows, noting the notebook's
 // second cell as JupyterLab shows it after each. With `job`, it presses Run on the device in the code, above the line
 // where the program is made, answers the question that follows Not now, answers it again from QBuddy's panel with Send
@@ -144,6 +144,35 @@ async function main() {
   })()`));
   const image = await call('browsingContext.captureScreenshot', { context });
   fs.writeFileSync(shot, Buffer.from(image.data, 'base64'));
+  if (!process.argv[5]) await aReview(evaluate, waitFor, call, context);
+}
+
+// How it has gone: the first day QBuddy marks findings in the developer's own project is counted, and nothing is asked.
+// With two earlier days kept, the page opened again asks, once; "Don't ask again" answers it, and ends it.
+async function aReview(evaluate, waitFor, call, context) {
+  const review = found.review = {};
+  const kept = "JSON.parse(localStorage.getItem('qbuddy:review') || 'null')";
+  const asks = "[...document.querySelectorAll('.Toastify__toast')].find((t) => t.innerText.includes('How has it gone?'))";
+  review.first = await evaluate(`JSON.stringify(${kept})`).then(JSON.parse);
+  review.asked_first = await evaluate(`Boolean(${asks})`);
+  await evaluate(`(() => {
+    const day = (back) => {
+      const d = new Date();
+      d.setDate(d.getDate() - back);
+      return [d.getFullYear(), String(d.getMonth() + 1).padStart(2, '0'), String(d.getDate()).padStart(2, '0')].join('-');
+    };
+    localStorage.setItem('qbuddy:review', JSON.stringify({ days: [day(5), day(1)] }));
+    return true;
+  })()`);
+  await call('browsingContext.reload', { context, wait: 'complete' });
+  if (!await waitFor(asks, 90000, 'QBuddy asks how it has gone')) return;
+  review.notice = await evaluate(`${asks}.innerText`);
+  review.buttons = JSON.parse(await evaluate(`JSON.stringify([...${asks}.querySelectorAll('button')]
+    .map((b) => b.innerText.trim()).filter(Boolean))`));
+  review.asked = await evaluate(`JSON.stringify(${kept})`).then(JSON.parse);
+  await evaluate(`[...${asks}.querySelectorAll('button')].find((b) => b.innerText.includes("Don't ask again")).click()`);
+  await waitFor(`!(${asks})`, 10000, 'the question is gone once answered');
+  review.answered = await evaluate(`JSON.stringify(${kept})`).then(JSON.parse);
 }
 
 // The tour, as the README shows it: QBuddy's panel open beside the lesson, and the mark's tooltip over it.
@@ -217,6 +246,27 @@ async function aStart(evaluate, waitFor, call, context) {
   await waitFor("[...document.querySelectorAll('.Toastify__toast')].some((t) => t.innerText.includes('sandbox is built'))",
     10000, 'a notice says the sandbox is built');
   await notices();
+
+  // Cards and IBM's hardware, for later: each button runs QBuddy's own command in a terminal, where it asks for what
+  // it needs. The stand-in plays the questions answered once the command is run: the panel checks again by itself.
+  const offers = `JSON.stringify([...document.querySelectorAll('#qbuddy-panel .qbuddy-start [data-do^="setup-"]')]` +
+    '.map((b) => b.innerText))';
+  const setUpTabs = "[...document.querySelectorAll('.lm-TabBar-tabLabel')].filter((t) => t.innerText === 'QBuddy: set up').length";
+  if (await waitFor(`${offers} !== '[]'`, 10000, 'Get started offers to set up cards and hardware')) {
+    start.later = JSON.parse(await evaluate(offers));
+    await press('#qbuddy-panel [data-do="setup-cards"]');
+    await waitFor(`${setUpTabs} === 1`, 20000, 'a terminal named QBuddy: set up is open');
+    await notices();
+    await waitFor("[...document.querySelectorAll('.Toastify__toast')].some((t) => t.innerText.includes('cards are set up'))",
+      30000, 'a notice says cards are set up');
+    await notices();
+    await press('#qbuddy-panel [data-do="setup-jobs"]');
+    await waitFor(`${setUpTabs} === 2`, 20000, 'a second terminal named QBuddy: set up is open');
+    await waitFor("[...document.querySelectorAll('.Toastify__toast')].some((t) => t.innerText.includes('hardware is set up'))",
+      30000, "a notice says IBM's hardware is set up");
+    await notices();
+    start.later_after = JSON.parse(await evaluate(offers));
+  }
 
   await press('#qbuddy-panel [data-do="tour"]');
   const lesson = "[...window.jupyterapp.shell.widgets('main')].find((w) => w.context && " +
@@ -382,6 +432,13 @@ async function aRanking(evaluate, waitFor, call, context) {
   rank.button = await evaluate("Boolean(document.querySelector('.qbuddy-goal-form [data-use]'))");
   const image = await call('browsingContext.captureScreenshot', { context });
   fs.writeFileSync(shot.replace(/\.png$/, '-ranked.png'), Buffer.from(image.data, 'base64'));
+  // A device IBM lists as not online is warned of as it is chosen, and the least busy one online is one press away.
+  await evaluate(`(() => { const select = document.getElementById('qb-device'); select.value = 'ibm_torino';
+    select.dispatchEvent(new Event('change', { bubbles: true })); })()`);
+  rank.offline = await evaluate("document.querySelector('.qbuddy-goal-form [data-offline]').innerText");
+  await evaluate("document.querySelector('.qbuddy-goal-form [data-offline] [data-use]').click()");
+  rank.instead = await evaluate("document.getElementById('qb-device').value");
+  rank.offline_after = await evaluate("document.querySelector('.qbuddy-goal-form [data-offline]').innerText");
   await evaluate("[...document.querySelectorAll('.jp-Dialog button')].find((b) => b.innerText.trim() === 'Cancel').click()");
 }
 

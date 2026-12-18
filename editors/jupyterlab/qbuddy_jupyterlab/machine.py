@@ -9,8 +9,10 @@ JupyterLab's, where the developer reads it, presses Enter and gives their passwo
 import collections
 import json
 import os
+import shlex
 import shutil
 import subprocess
+import sys
 import threading
 
 from . import launcher
@@ -19,6 +21,21 @@ DOCTOR_WAIT_S = 60       # `qbuddy doctor` answers in well under a second; one t
 TOUR = "qbuddy-tour"     # where the tour is copied, in the folder JupyterLab serves
 FIRST_LESSON = "3_no_measurement.ipynb"   # the lesson opened first: a notebook, with a slip QBuddy marks
 LINES_KEPT = 40
+
+
+def terminal_command(command=None, python=None):
+    """What to type in a terminal of this server's to run the QBuddy the server runs, for a set-up command that asks
+    its questions there, written as a shell takes it. For the QBuddy that came with this package: `qbuddy`, when that
+    is the command pip installed beside this server's Python; else that command's whole path; None if pip installed
+    none (the package used from a checkout). For another QBuddy the server was told to use (c.QBuddy.command or
+    QBUDDY_COMMAND), that one: what is set up is then what the server's watches use."""
+    if command is not None and list(command) != launcher.command():
+        return shlex.join(command)
+    mine = os.path.join(os.path.dirname(python or sys.executable), "qbuddy")
+    if not os.path.isfile(mine):
+        return None
+    found = shutil.which("qbuddy")
+    return "qbuddy" if found and os.path.realpath(found) == os.path.realpath(mine) else shlex.quote(mine)
 
 
 class Build:
@@ -95,6 +112,7 @@ class Machine:
                                           or f"qbuddy doctor ended with {done.returncode}")}
         said["tour"] = os.path.isdir(os.path.join(self.root_dir, TOUR))
         said["build"] = self.build.now()
+        said["qbuddy"] = terminal_command(command)
         return said
 
     def start_build(self):

@@ -1,13 +1,18 @@
 # A tour of QBuddy
 
-Six short lessons written for `ibm_fez`, five of them with a slip a beginner makes. Open this folder in VS Code or
-JupyterLab with QBuddy installed ([Try it](../README.md#try-it)), and QBuddy marks each slip on the line where the
-program is made, within about 15 seconds of the folder opening.
+Six short lessons, five of them with a slip a beginner makes. Open this folder in VS Code or JupyterLab with QBuddy
+installed ([Try it](../README.md#try-it)), and QBuddy marks each slip on the line where the program is made, within
+about 15 seconds of the folder opening.
 
 Nothing here runs on IBM, and no account is needed. QBuddy runs each file in its own sandbox, with IBM replaced and
-no way out to the network, and reads the exact program the file makes, under the snapshot of `ibm_fez`'s figures that
-comes with Qiskit's IBM client, `qiskit-ibm-runtime`. With IBM's hardware set up, QBuddy predicts under the figures IBM
-reports for the device now.
+no way out to the network, and reads the exact program the file makes, under the snapshot of the device's figures
+that comes with Qiskit's IBM client, `qiskit-ibm-runtime`. With IBM's hardware set up, QBuddy predicts under the
+figures IBM reports for the device now.
+
+No lesson names a device: each asks IBM for the least busy one, `service.least_busy(operational=True, simulator=False)`.
+In QBuddy's sandbox that is the goal's device, `ibm_fez` in `qbuddy.toml`, and the table below is what QBuddy finds for
+it; on another device a number or two differs. A device is sometimes offline: with jobs on, QBuddy says so and offers
+the least busy one online, and changing the goal's device is then all it takes, with no lesson to edit.
 
 | File | The slip | What QBuddy finds |
 |---|---|---|

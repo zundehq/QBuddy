@@ -7,6 +7,7 @@ the tour, copied into the folder JupyterLab serves once, and kept as the develop
 
 import json
 import os
+import shlex
 import shutil
 import sys
 import tempfile
@@ -68,6 +69,29 @@ class GettingStarted(unittest.TestCase):
         self.assertEqual(said["ready"], SAID["ready"])
         self.assertIs(said["tour"], False)
         self.assertEqual(said["build"], {"state": "idle", "lines": [], "run": 0})
+
+    def test_a_terminal_is_told_how_to_run_the_qbuddy_pip_installed_beside_the_servers_python(self):
+        bin_ = self.served / "an env" / "bin"
+        bin_.mkdir(parents=True)
+        python = str(bin_ / "python")
+        # pip installed none (the package used from a checkout): the page shows the command to run instead.
+        self.assertIsNone(machine.terminal_command(python=python))
+        (bin_ / "qbuddy").write_text("#!/bin/sh\n")
+        os.chmod(bin_ / "qbuddy", 0o755)
+        # Not the one a terminal finds: its whole path, as a shell takes it. The one a terminal finds: by its name.
+        with unittest.mock.patch.dict(os.environ, {"PATH": "/usr/bin:/bin"}):
+            self.assertEqual(machine.terminal_command(python=python), shlex.quote(str(bin_ / "qbuddy")))
+            self.assertEqual(shlex.split(machine.terminal_command(python=python)), [str(bin_ / "qbuddy")])
+        with unittest.mock.patch.dict(os.environ, {"PATH": f"{bin_}:/usr/bin:/bin"}):
+            self.assertEqual(machine.terminal_command(python=python), "qbuddy")
+            # The QBuddy that came with the package, named as the server runs it, is still typed by its name.
+            self.assertEqual(machine.terminal_command(machine.launcher.command(), python=python), "qbuddy")
+
+    def test_a_terminal_runs_the_qbuddy_the_server_was_told_to_use(self):
+        # c.QBuddy.command or QBUDDY_COMMAND: what is set up in the terminal is what the server's watches use.
+        told = ["/opt/my qbuddy/bin/qbuddy", "--state", "it's"]
+        self.assertEqual(shlex.split(machine.terminal_command(told)), told)
+        self.assertEqual(shlex.split(self.machine.doctor()["qbuddy"]), self.machine.command())
 
     def test_a_doctor_that_cannot_be_asked_says_why(self):
         (self.bin / "DOCTOR").write_text("Traceback: something broke")

@@ -292,7 +292,8 @@ function measuredNotice(job) {
   const rows = Array.isArray(job.compared) ? job.compared : [];
   const used = typeof job.usage_s === 'number' ? ` It used ${seconds(job.usage_s)} s of QPU time.` : '';
   const head = `QBuddy: ${job.entry || 'the job'} on ${job.device || 'IBM'}`;
-  if (!rows.length) return `${head}: ${resultLine(job) || 'measured'}.${used}`;
+  // A reason that ends its own sentence, as a library's error may, is not given a second full stop.
+  if (!rows.length) return `${head}: ${(resultLine(job) || 'measured').replace(/[.\s]+$/, '')}.${used}`;
   const row = rows[0];
   const ratio = typeof row.error_ratio === 'number' ? `${row.error_ratio.toFixed(2)}×` : 'an unknown multiple of';
   return `${head} measured ${fidelity(row.measured)}, against ${fidelity(row.predicted)} predicted` +
@@ -425,11 +426,22 @@ function seconds0(value) {
   return typeof value === 'number' && isFinite(value) ? String(Math.round(value)) : '?';
 }
 
+// The two providers the tab offers by name, each with the model `qbuddy model PROVIDER` chooses. Any other, such as a
+// model served on this machine, is chosen in a terminal with `qbuddy model`, and shown here as it was chosen.
+const PROVIDERS = [['anthropic', 'Anthropic'], ['openai', 'OpenAI']];
+
 // The Cards & hardware tab. INFO: {spend, model: what `qbuddy model` printed, or null; hardware: {on, ceiling_s,
-// used_s, reserved_s}, the ceiling and use as `qbuddy hardware` printed them}. Keys are never typed here.
+// used_s, reserved_s, key_kept, instance_set}, as `qbuddy hardware` printed them, the instance itself left out;
+// needs: {cards: [what doctor says is missing], jobs: […]}, or null while it is not known}. Keys are never typed
+// here: a button opens a terminal where QBuddy asks for each, and does not show it.
 function cardsTabHtml(info) {
   const spend = info.spend;
-  const limit = spend && spend.limit ? spend.limit : 0;
+  // The limit as it is set (INFO.limit: dollars, or null for none), which a watch takes as it starts; from a QBuddy
+  // that does not say, the limit the running watch has.
+  const limit = typeof info.limit === 'number' ? info.limit : info.limit === null ? 0 : spend && spend.limit ? spend.limit : 0;
+  // Why the watch asks for no card though one is set up to be: said here, where the limit is.
+  const cardsLine = spend && spend.off ? `Cards are off until this is done: ${spend.off}.`
+    : spend ? `${moneyLine(spend)}.` : 'Cards are off: no card is asked for by itself.';
   const limits = [[0, 'Off'], [1, '$1'], [2, '$2'], [5, '$5']];
   const custom = limit && !limits.some(([v]) => v === limit);
   const pills = limits.map(([value, label]) => `<button type="button" class="qb-pill" data-do="limit" ` +
@@ -438,11 +450,27 @@ function cardsTabHtml(info) {
     `${custom ? `$${limit.toFixed(2)}` : 'Other…'}</button>`;
   const model = info.model;
   const provider = (model && model.provider_name) || (spend && spend.provider) || null;
-  const kept = model && (model.key_kept || model.provider_name === ON_THIS_MACHINE);
-  const keyLine = !model ? '' : model.provider_name === ON_THIS_MACHINE ? 'Served on this machine: no key is needed.'
-    : kept ? 'A key is kept for this provider.' : 'No key is kept for this provider: in a terminal, qbuddy key model';
+  const local = Boolean(model && model.provider_name === ON_THIS_MACHINE);
+  const kept = model && (model.key_kept || local);
+  const suggested = (model && model.suggested) || {};
+  // The provider's own model is the one pressed; another model of the same provider is said beside the two.
+  const offered = PROVIDERS.filter(([id]) => typeof suggested[id] === 'string');
+  const chooser = offered.map(([id, name]) => `<button type="button" class="qb-pill" data-do="provider" ` +
+    `data-value="${id}" aria-pressed="${Boolean(model && model.provider === id && model.model === suggested[id])}">` +
+    `${escapeHtml(name)} <span>${escapeHtml(suggested[id])}</span></button>`).join('');
+  const other = model && !offered.some(([id]) => model.provider === id && model.model === suggested[id])
+    ? `<span>${escapeHtml(`${model.model} · ${provider}`)}</span>` : '';
+  const who = local ? '' : (PROVIDERS.find(([id]) => model && model.provider === id) || [null, provider || 'the provider'])[1];
+  const keyLine = !model ? '' : local ? 'Served on this machine: no key is needed.'
+    : kept ? `A key is kept for ${who}.` : `No key is kept for ${who} yet.`;
+  const needs = info.needs || null;
+  const still = (list) => (list && list.length ? `<span class="quiet qb-warn-text">Still needed: ` +
+    `${escapeHtml(list.join('; '))}.</span>` : '');
+  const cardsButton = !model || local ? '' : `<button type="button" class="${kept ? 'secondary' : ''}" data-do="setup" ` +
+    `data-value="cards">${kept ? `Change ${escapeHtml(who)}’s key…` : `Keep ${escapeHtml(who)}’s key…`}</button>`;
   const hw = info.hardware || {};
   const ceiling = typeof hw.ceiling_s === 'number' && hw.ceiling_s > 0 ? hw.ceiling_s : null;
+  const ready = Boolean(ceiling && hw.key_kept !== false && hw.instance_set !== false);
   const used = (hw.used_s || 0) + (hw.reserved_s || 0);
   const share = ceiling ? Math.min(100, Math.round(100 * used / ceiling)) : 0;
   const meter = ceiling ? `<div class="qb-meter-line"><span>QPU time in any 28 days</span><span>${seconds0(hw.used_s)} s ` +
@@ -450,22 +478,35 @@ function cardsTabHtml(info) {
     `${seconds0(Math.max(0, ceiling - used))} s left</span></div><progress class="qb-meter" max="${ceiling}" ` +
     `value="${Math.min(used, ceiling)}" aria-label="QPU time used, ${share}% of the ceiling"></progress>` +
     '<p class="quiet">Each job is sent only after your yes, and never past this ceiling. It uses QPU time from your own ' +
-    'IBM plan; QBuddy itself charges nothing.</p>'
-    : '<p class="quiet">Hardware stays off until you choose the IBM instance and a ceiling of QPU time, in a terminal: ' +
-      '<code>qbuddy hardware --instance CRN --ceiling SECONDS</code></p>';
+    'IBM plan; QBuddy itself charges nothing.</p>' : '';
+  const missing = [hw.key_kept === false ? 'your IBM Quantum key' : null,
+    hw.instance_set === false ? 'your instance’s CRN' : null, ceiling ? null : 'a ceiling of QPU time'].filter(Boolean);
+  const setUp = ready ? '' : `<p class="quiet">Jobs stay off until QBuddy has ` +
+    `${escapeHtml(missing.length > 1 ? `${missing.slice(0, -1).join(', ')} and ${missing[missing.length - 1]}`
+      : missing[0] || 'your IBM Quantum key, your instance’s CRN and a ceiling of QPU time')}. It asks for each in a ` +
+    'terminal; the free Open Plan is enough.</p>';
+  const jobsButton = ready ? '<span class="quiet">To change them, in a terminal: <code>qbuddy key ibm</code> · ' +
+    '<code>qbuddy hardware --instance CRN --ceiling SECONDS</code></span>'
+    : '<button type="button" data-do="setup" data-value="jobs">Set up IBM’s hardware…</button>';
+  const buildButton = needs && needs.build ? '<button type="button" data-do="setup" data-value="zunde">Build what ' +
+    'cards and jobs run in…</button>' : '';
   return `<section class="qb-tab"><h2>Cards</h2>
 <p class="quiet">${escapeHtml(whoIsPaid(provider))}</p>
 <div class="qb-field"><span class="qb-label">Daily limit</span><div class="qb-row">${pills}</div>
-<span class="quiet">${escapeHtml(spend ? moneyLine(spend) + '.' : 'Cards are off: no card is asked for by itself.')}</span></div>
+<span class="quiet${spend && spend.off ? ' qb-warn-text' : ''}">${escapeHtml(cardsLine)}</span></div>
 <div class="qb-field"><span class="qb-label">Written by</span>
-<span>${model ? escapeHtml(`${model.model} · ${provider}`) : '<span class="quiet">Reading…</span>'}</span>
+${model ? `<div class="qb-row">${chooser}</div>${other}` : '<span class="quiet">Reading…</span>'}
 ${keyLine ? `<span class="quiet ${kept ? 'qb-ok' : 'qb-warn-text'}">${escapeHtml(keyLine)}</span>` : ''}
-<span class="quiet">Another provider is chosen in a terminal, with <code>qbuddy model</code>.</span></div>
+${needs ? still(needs.cards) : ''}
+<div class="qb-row">${cardsButton}${buildButton}</div>
+<span class="quiet">You pay the provider you choose, on your own key. Another model, or one served on this machine: <code>qbuddy model</code> in a terminal.</span></div>
 <hr>
 <div class="qb-row qb-between"><h2>Jobs on IBM's hardware</h2><button type="button" class="qb-switch" role="switch"
- aria-checked="${Boolean(hw.on)}" aria-label="Jobs on IBM's hardware" data-do="hardware"${ceiling ? '' : ' disabled'}><span></span></button></div>
-${meter}
-<div class="qb-keys">Keys are typed in a terminal, never here: <code>qbuddy key model</code> · <code>qbuddy key ibm</code></div>
+ aria-checked="${Boolean(hw.on)}" aria-label="Jobs on IBM's hardware" data-do="hardware"${ready ? '' : ' disabled'}><span></span></button></div>
+${meter}${setUp}
+${needs && ready ? still(needs.jobs) : ''}
+<div class="qb-row">${jobsButton}</div>
+<div class="qb-keys">Keys are typed in a terminal QBuddy opens, where they are not shown, and kept in zunde's vault: never here.</div>
 </section>`;
 }
 
@@ -549,6 +590,7 @@ select { max-width: 100%; } #qb-accuracy { width: 70px; } #qb-budget { width: 70
 .qb-file { display: flex; gap: 8px; align-items: center; min-height: 24px; } .qb-note { color: var(--vscode-descriptionForeground); font-size: 0.9em; }
 .qb-effects { border: 1px solid var(--vscode-focusBorder); border-radius: 5px; padding: 10px 12px; }
 .qb-effects ul { margin: 6px 0 0; padding-left: 18px; } .qb-effects pre { margin: 4px 0 0; }
+.qb-offline { margin-top: 6px; } .qb-offline[hidden] { display: none; }
 .qb-rank { margin-top: 8px; border: 1px solid var(--vscode-panel-border); border-radius: 5px; padding: 8px 10px; }
 .qb-rank-head { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
 .qb-rank-table { width: 100%; border-collapse: collapse; margin: 6px 0; }

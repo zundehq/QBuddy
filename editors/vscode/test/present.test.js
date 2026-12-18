@@ -194,3 +194,33 @@ test('hardware asked for and not ready says why where a job would be offered, an
   assert.match(page, /Cards are off until this is done: no key is kept for Anthropic, who writes the cards: qbuddy key model\./);
   assert.doesNotMatch(page, /Today's cards/);
 });
+
+test('the cards tab presses the limit as it is set, and says why a watch asks for no card', () => {
+  const model = { provider: 'anthropic', model: 'claude-opus-5-5', provider_name: 'Anthropic', key_kept: true,
+    suggested: { anthropic: 'claude-opus-5-5', openai: 'gpt-6.2-sol' } };
+  const pressed = (page) => /data-do="limit" data-value="(\w+)" aria-pressed="true"/.exec(page)[1];
+  // The limit as it is set, whatever the watch running since before it was set says.
+  assert.strictEqual(pressed(present.cardsTabHtml({ spend: { spent: 0, limit: null, provider: 'Anthropic' }, model, limit: 1 })), '1');
+  assert.strictEqual(pressed(present.cardsTabHtml({ spend: null, model, limit: 2 })), '2');
+  assert.strictEqual(pressed(present.cardsTabHtml({ spend: { spent: 0, limit: 5, provider: 'Anthropic' }, model, limit: null })), '0');
+  assert.match(present.cardsTabHtml({ spend: null, model, limit: 3.5 }), /data-value="other" aria-pressed="true">\$3\.50</);
+  // A QBuddy that does not say how the limit is set: the limit of the watch that is running.
+  assert.strictEqual(pressed(present.cardsTabHtml({ spend: { spent: 0, limit: 5, provider: 'Anthropic' }, model })), '5');
+  assert.strictEqual(pressed(present.cardsTabHtml({ spend: null, model })), '0');
+  // Why the watch asks for none, where the limit is: not "Today's cards: $0.00" under a limit that looks in force.
+  const off = present.cardsTabHtml({ spend: { spent: 0, limit: null, provider: null,
+    off: "zunde's gateway did not start" }, model, limit: 1 });
+  assert.match(off, /<span class="quiet qb-warn-text">Cards are off until this is done: zunde&#39;s gateway did not start\.<\/span>/);
+  assert.doesNotMatch(off, /Today/);
+  assert.match(present.cardsTabHtml({ spend: { spent: 0.2, limit: 1, provider: 'Anthropic' }, model, limit: 1 }),
+    /<span class="quiet">Today&#39;s cards: \$0\.20 of \$1\.00\.<\/span>/);
+});
+
+test('a job whose results were not read says why in one sentence, whatever ends the reason', () => {
+  const job = { entry: 'bell.py', device: 'ibm_fez', usage_s: 3,
+    measured: { failed: "the results are not the Executor's: ValueError: Missing schema version." } };
+  assert.strictEqual(present.measuredNotice(job), "QBuddy: bell.py on ibm_fez: results not read: the results are not " +
+    "the Executor's: ValueError: Missing schema version. It used 3 s of QPU time.");
+  assert.strictEqual(present.measuredNotice({ entry: 'bell.py', device: 'ibm_fez', measured: { failed: 'no results' } }),
+    'QBuddy: bell.py on ibm_fez: results not read: no results.');
+});

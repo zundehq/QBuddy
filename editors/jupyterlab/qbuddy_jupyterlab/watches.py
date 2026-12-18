@@ -121,8 +121,12 @@ class Watch:
         self.waiters = []
         self.polled = time.monotonic()
         self.process = None
+        self.stopping = None             # once it is asked to stop: the thread that ends when it has
 
     def start(self):
+        with self.lock:
+            if self.state == "ended":    # stopped while it waited for the watch before it to end: it is not started
+                return
         args = [*self.command, "watch", self.folder] + (["--hardware"] if self.hardware else [])
         env = dict(os.environ, QBUDDY_EDITOR="jupyterlab")
         if not self.telemetry:
@@ -237,12 +241,25 @@ class Watch:
 
     def stop(self, by="stopped", why=None):
         """Asks the watch to stop: its standard input is closed, and it is sent SIGTERM; it is killed if it has not
-        stopped within STOP_WAIT_S. Returns a thread that ends when it has."""
+        stopped within STOP_WAIT_S. Returns a thread that ends when it has. Asked a second time, it is not signalled
+        again: a watch takes a second SIGTERM as "stop now", which cuts short the session it was letting end."""
         with self.lock:
             if self.ended_by is None:
                 self.ended_by = by
                 self.why = why
             process = self.process
+            if process is not None and self.stopping is not None:
+                return self.stopping
+            if process is not None:
+                def wait():
+                    try:
+                        process.wait(STOP_WAIT_S)
+                    except subprocess.TimeoutExpired:
+                        process.kill()
+                        process.wait()
+
+                self.stopping = waiting = threading.Thread(target=wait, daemon=True)
+                waiting.start()
         if process is None:
             self._end(by, why)
             return None
@@ -254,16 +271,6 @@ class Watch:
             process.send_signal(signal.SIGTERM)
         except OSError:
             pass
-
-        def wait():
-            try:
-                process.wait(STOP_WAIT_S)
-            except subprocess.TimeoutExpired:
-                process.kill()
-                process.wait()
-
-        waiting = threading.Thread(target=wait, daemon=True)
-        waiting.start()
         return waiting
 
 
@@ -295,9 +302,13 @@ class Watches:
         hardware, telemetry = bool(hardware), bool(telemetry)
         with self.lock:
             watch = self.watches.get(project)
-            if watch is not None and watch.state != "ended" and (watch.hardware, watch.telemetry) == (hardware, telemetry):
+            # A watch asked to stop that has not ended yet is over all the same: it is not the one to go on with. A
+            # page that stops QBuddy and starts it again at once (QBuddy: Restart, or cards just set up) asks while
+            # the old watch is still taking its sandbox down, and is given a new one, started once the old has ended.
+            over = watch is not None and (watch.state == "ended" or watch.ended_by is not None)
+            if watch is not None and not over and (watch.hardware, watch.telemetry) == (hardware, telemetry):
                 return watch.since(watch.next) | {"started": False}
-            if watch is not None and watch.state == "ended" and watch.ended_by in ("failed", "stopped") and not again:
+            if over and watch.ended_by in ("failed", "stopped") and not again:
                 return watch.since(watch.next) | {"started": False}
             old = watch
             self.runs += 1

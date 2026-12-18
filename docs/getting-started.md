@@ -15,7 +15,7 @@ QBuddy 0.1 is tried on Linux only: Ubuntu 26.04 on x86-64.
 | For | You need |
 |---|---|
 | Readings | Python 3.11 or later; Podman 5; OpenShell 0.1.10 with its gateway service running; a kernel with Landlock (Ubuntu's has it) |
-| Cards and jobs, as well | zunde, the agent platform QBuddy runs on, checked out at commit `b362047` beside QBuddy; Rust, through rustup; Node.js; QBuddy's state folder on ext4, xfs or btrfs (`~/.local/share/qbuddy`) |
+| Cards and jobs, as well | With an editor's extension, nothing more to install: zunde, the agent platform QBuddy runs on, comes inside it, built for Linux on x86-64 with glibc 2.28 or later (Ubuntu 20.04, Debian 10, RHEL 8, and what came after them). From a checkout of QBuddy's, or on another machine: zunde checked out at commit `b362047` beside QBuddy; Rust, through rustup; Node.js. Either way, QBuddy's state folder on ext4, xfs or btrfs (`~/.local/share/qbuddy`) |
 | Cards | An API key from a model provider: Anthropic (the default) or OpenAI |
 | Jobs on IBM's hardware | An IBM Cloud API key, and the CRN of an IBM Quantum instance, such as one on the Open Plan |
 | An editor | VS Code 1.90 or later, or JupyterLab 4.5 or later; or none, in a terminal |
@@ -68,6 +68,10 @@ hashes. This takes a few minutes, once, and again only when QBuddy's image chang
 
     rustup toolchain install 1.100.1 --profile minimal   # if rustup has not fetched it already
     qbuddy zunde build
+
+With an editor's extension, steps 2 and 4 are not needed: QBuddy and zunde's two programs come inside it, and
+`qbuddy key model` and `qbuddy key ibm` build zunde's session image themselves the first time, with Podman alone, in
+a few minutes (`qbuddy zunde build` does the same by itself). `QBUDDY_ZUNDE` still names a checkout to use instead.
 
 **Then, or whenever something does not work:** `qbuddy doctor` says what the machine has of what QBuddy needs, for
 readings, for cards and for jobs, and the command for each thing it lacks. It tells a key by its name alone.
@@ -129,15 +133,22 @@ Both editors start `qbuddy` from your `PATH`, which is why step 2 links it into 
 
 ## Cards
 
-A card is written by a model, on your key. Choose who writes them, give QBuddy the key, and set how much they may cost
-in a day:
+A card is written by a model, on your key. One command asks for everything, a question at a time: who writes the
+cards (Anthropic's Claude, or OpenAI's GPT), how much cards may cost in a day ($1 unless you say otherwise), and that
+provider's key. In VS Code and JupyterLab, **Set up cards** runs it for you in a terminal:
 
-    qbuddy model                          # Anthropic's claude-opus-5-5, as QBuddy comes
-    qbuddy model openai --name MODEL --price IN OUT          # or an OpenAI model, at its prices a million tokens
-    qbuddy key model                      # type or paste the key; it is checked with the provider, then kept
+    qbuddy key model
+
+Each answer can be given, or changed later, by its own command:
+
+    qbuddy model                          # who writes the cards now: Anthropic's claude-opus-5-5, as QBuddy comes
+    qbuddy model openai                   # OpenAI's, with the model QBuddy suggests; --name MODEL --price IN OUT for another
     qbuddy cards --daily-usd 1.00         # cards are asked for by themselves, while the day's cost is under $1
 
-The key is read from your keyboard, never from the command line. With Anthropic it must be an API key from the Claude
+For OpenAI's suggested model, QBuddy counts each card at its own note of OpenAI's prices, which `qbuddy model` shows:
+check them against OpenAI's own page, and give others with `--price`. They are what the daily limit counts.
+
+The key is read from your keyboard, where it is not shown, never from the command line. With Anthropic it must be an API key from the Claude
 Console. With no daily limit set, no card is asked for by itself. `qbuddy watch PROJECT --cards 3` asks for at most
 three in one watch, and `--no-cards` asks for none.
 
@@ -163,9 +174,18 @@ refused, and nothing is written.
 
 ## Jobs on IBM's hardware
 
-    qbuddy key ibm                                   # your IBM Cloud API key, typed or pasted
-    qbuddy hardware --instance CRN --ceiling 120     # your instance, and at most 120 s of QPU time in any 28 days
+    qbuddy key ibm                                   # asks for your IBM Cloud API key, your instance's CRN, and a ceiling
     qbuddy watch PROJECT --hardware
+
+`qbuddy key ibm` asks for one thing at a time: the key, typed or pasted where it is not shown; the CRN of your IBM
+Quantum instance, from the instance's page at quantum.cloud.ibm.com; and the most QPU time QBuddy may use in any 28
+days, 120 seconds unless you say otherwise. In VS Code and JupyterLab, **Set up IBM's hardware** runs it for you in a
+terminal. `qbuddy hardware` asks again for whichever of the instance and the ceiling is not set, and
+`qbuddy hardware --instance CRN --ceiling 120`, with your CRN in place of the word, sets both with no question.
+
+A device is sometimes offline. With jobs on, the goal's form lists your instance's devices with which are online, how
+many jobs wait at each, and which is best for your programs. If the goal's device is offline, QBuddy says so and
+offers the least busy one online; a new folder starts on a device that is online.
 
 In the watch, type `run bell.py` to be offered a job for the program `bell.py` makes. The offer comes with QBuddy's
 estimate of its QPU time, and a ceiling. `yes JOB` sends it, once. QBuddy then follows it until IBM is done, and reads

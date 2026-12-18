@@ -34,6 +34,8 @@ const executed = [];          // each command the extension ran that it did not 
 const progressed = [];        // each notice of progress: its title, and the messages it showed
 const shownDocuments = [];    // each document the extension opened in an editor: [path, options]
 const afterClose = [];        // what the extension did to an output or underlines VS Code had closed
+const notices = [];           // each notice with buttons: {message, items}
+const browsed = [];           // each address the extension opened in the browser
 const status = { text: '', tooltip: '', shown: false, show() { this.shown = true; }, hide() { this.shown = false; }, dispose() {} };
 const goalStatus = { text: '', tooltip: '', shown: false, show() { this.shown = true; }, hide() { this.shown = false; }, dispose() {} };
 let webview = null;
@@ -57,7 +59,9 @@ function message(m, ...rest) {
     return Promise.resolve(choices.shift());
   }
   told.push(m);
-  return Promise.resolve(rest.some((r) => typeof r === 'string') && pressed.length ? pressed.shift() : undefined);
+  const items = rest.filter((r) => typeof r === 'string');
+  if (items.length) notices.push({ message: m, items });
+  return Promise.resolve(items.length && pressed.length ? pressed.shift() : undefined);
 }
 const vscode = {
   Position, Range,
@@ -128,7 +132,8 @@ const vscode = {
     onDidChangeWorkspaceFolders: nothing, onDidOpenTextDocument: nothing, onDidOpenNotebookDocument: nothing,
     onDidSaveTextDocument: nothing, onDidChangeConfiguration: nothing,
   },
-  env: { isTelemetryEnabled: true, onDidChangeTelemetryEnabled: nothing },
+  env: { isTelemetryEnabled: true, onDidChangeTelemetryEnabled: nothing, uriScheme: 'vscode', appRoot: null,
+    openExternal: (uri) => { browsed.push(uri.toString()); return Promise.resolve(true); } },
 };
 const load = Module._load;
 Module._load = function (name, ...rest) { return name === 'vscode' ? vscode : load.call(this, name, ...rest); };
@@ -241,10 +246,12 @@ const EVENTS = [
 
 function until(check, wait = 5000) {
   const deadline = Date.now() + wait;
+  // Which wait ran out is said: the line that waited, which a timer's own stack does not have.
+  const from = (/extension\.test\.js:(\d+)/.exec((new Error().stack || '').split('\n').slice(2).join('\n')) || [])[1];
   return new Promise((resolve, reject) => {
     const look = () => {
       if (check()) return resolve();
-      if (Date.now() > deadline) return reject(new Error('not within the time'));
+      if (Date.now() > deadline) return reject(new Error(`not within the time (waited for at line ${from})`));
       setTimeout(look, 20);
     };
     look();
@@ -591,12 +598,27 @@ const { spawnSync } = require('child_process');
 const verb = process.argv[2];
 if (verb === 'goal') {
   const done = spawnSync(${JSON.stringify(real)}, process.argv.slice(2), { encoding: 'utf8' });
-  process.stdout.write(done.stdout); process.stderr.write(done.stderr); process.exit(done.status);
+  let out = done.stdout;
+  // With the file old-answer beside it, a save is answered as a qbuddy before 0.1.2 answered: written, true or false.
+  if (process.argv.includes('--set') && fs.existsSync(${JSON.stringify(path.join(root, 'old-answer'))})) {
+    const said = JSON.parse(out);
+    out = JSON.stringify(Object.assign(said, { written: Boolean(said.saved), saved: undefined })) + '\\n';
+  }
+  process.stdout.write(out); process.stderr.write(done.stderr); process.exit(done.status);
 }
-if (verb === 'model') { process.stdout.write(JSON.stringify({ provider: 'anthropic', model: 'claude-opus-5-5',
-  provider_name: 'Anthropic', key_kept: false }) + '\\n'); process.exit(0); }
+if (verb === 'model') {
+  const chosen = ${JSON.stringify(path.join(root, 'chosen.txt'))};
+  if (process.argv[3]) { fs.writeFileSync(chosen, process.argv[3]); fs.appendFileSync(${JSON.stringify(heard)}, JSON.stringify(process.argv.slice(2)) + '\\n'); }
+  const openai = fs.existsSync(chosen) && fs.readFileSync(chosen, 'utf8') === 'openai';
+  process.stdout.write(JSON.stringify({ provider: openai ? 'openai' : 'anthropic', model: openai ? 'gpt-6.2-sol' : 'claude-opus-5-5',
+    provider_name: openai ? 'OpenAI' : 'Anthropic', key_kept: false,
+    suggested: { anthropic: 'claude-opus-5-5', openai: 'gpt-6.2-sol' } }) + '\\n'); process.exit(0); }
 if (verb === 'hardware') { process.stdout.write(JSON.stringify({ instance: 'crn:v1:never-shown', window_ceiling_seconds: 60,
-  used_s: 39, reserved_s: 1 }) + '\\n'); process.exit(0); }
+  used_s: 39, reserved_s: 1, key_kept: true }) + '\\n'); process.exit(0); }
+if (verb === 'doctor') { process.stdout.write(JSON.stringify({ ready: { readings: true, cards: false, jobs: true }, checks: [
+  { group: 'readings', name: 'podman', ok: true, said: 'podman version 5.7.0' },
+  { group: 'zunde', name: 'zunde-built', ok: false, said: "zunde's session image is not built", fix: 'qbuddy zunde build' },
+  { group: 'cards', name: 'model-key', ok: false, said: 'its key is not kept', fix: 'qbuddy key model' }] }) + '\\n'); process.exit(0); }
 if (verb !== 'watch') process.exit(0);
 fs.appendFileSync(${JSON.stringify(heard)}, JSON.stringify(process.argv.slice(2)) + '\\n');
 process.stdout.write(${JSON.stringify(events.map((e) => JSON.stringify(e)).join('\n') + '\n')});
@@ -650,22 +672,83 @@ test('the goal is changed from a form: its problem is shown, it is mended in its
       assert.ok(!fs.readFileSync(toml, 'utf8').includes('acuracy'));
       await until(() => goalData() && goalData().described.problems.length === 0);
 
+      // What the form shows after a save is the file as it is now: its settings, not a yes. So a second save from
+      // the same form, with the device changed and the files as they were, writes the device and asks for no file
+      // (0.1.1 made the form again from `written: true`, with no device and no file chosen).
+      const after = goalData().described;
+      assert.deepStrictEqual(after.written.build.run, ['bell.py']);
+      assert.deepStrictEqual(goalform.initial(after).run, ['bell.py']);
+      assert.strictEqual(goalform.initial(after).device, 'ibm_fez');
+      assert.match(webview.html, /<input type="checkbox" data-run="bell\.py" checked>/);
+      const moved = goalform.changesOf(after, Object.assign(goalform.initial(after), { device: 'ibm_kingston' }));
+      assert.deepStrictEqual(moved, { goal: { device: 'ibm_kingston' }, build: {} });
+      webview.handler({ do: 'saveGoal', changes: moved, digest: after.digest, mode: 'goal' });
+      await until(() => fs.readFileSync(toml, 'utf8').includes('device = "ibm_kingston"'));
+      await until(() => goalData() && goalData().described.written.goal.device === 'ibm_kingston');
+      assert.deepStrictEqual(goalform.initial(goalData().described).run, ['bell.py']);
+      assert.ok(!told.some((m) => m.includes('QBuddy did not save the goal')));
+      // A qbuddy that answers a save with no more than a yes is asked for the file again: the form is not made of less.
+      fs.writeFileSync(path.join(root, 'old-answer'), '');
+      const again = goalData().described;
+      webview.handler({ do: 'saveGoal', changes: { goal: { device: 'ibm_fez' }, build: {} }, digest: again.digest, mode: 'goal' });
+      await until(() => fs.readFileSync(toml, 'utf8').includes('device = "ibm_fez"'));
+      await until(() => goalData() && goalData().described.written && goalData().described.written.goal.device === 'ibm_fez');
+      assert.deepStrictEqual(goalform.initial(goalData().described).run, ['bell.py']);
+      fs.rmSync(path.join(root, 'old-answer'));
+
       // A form read before the file changed writes nothing, says why, and is read again.
+      const stale = goalData().described.digest;
       fs.appendFileSync(toml, '# changed by hand\n');
-      webview.handler({ do: 'saveGoal', changes: { goal: { want: 'learn' }, build: {} }, digest: data.described.digest,
-        mode: 'goal' });
+      webview.handler({ do: 'saveGoal', changes: { goal: { want: 'learn' }, build: {} }, digest: stale, mode: 'goal' });
       await until(() => told.some((m) => m.includes('QBuddy did not save the goal: qbuddy.toml has changed since the form read it')));
       assert.ok(!fs.readFileSync(toml, 'utf8').includes('want'));
-      await until(() => goalData() && goalData().described.digest !== data.described.digest);
+      await until(() => goalData() && goalData().described.digest !== stale);
 
       // Cards & hardware: the limit, who writes the cards, the 28 days; the IBM instance is never shown.
       webview.handler({ do: 'tab', tab: 'cards' });
       await until(() => webview.html.includes('39 s used, 1 s held of 60 s · 20 s left'));
-      assert.match(webview.html, /claude-opus-5-5 · Anthropic/);
-      assert.match(webview.html, /No key is kept for this provider: in a terminal, qbuddy key model/);
-      assert.match(webview.html, /Keys are typed in a terminal, never here/);
+      // Who writes the cards is chosen here, Anthropic or OpenAI, each with the model QBuddy suggests.
+      assert.match(webview.html, /data-do="provider" data-value="anthropic" aria-pressed="true">Anthropic <span>claude-opus-5-5<\/span>/);
+      assert.match(webview.html, /data-do="provider" data-value="openai" aria-pressed="false">OpenAI <span>gpt-6\.2-sol<\/span>/);
+      assert.match(webview.html, /No key is kept for Anthropic yet\./);
+      assert.match(webview.html, /<button type="button" class="" data-do="setup" data-value="cards">Keep Anthropic’s key…<\/button>/);
+      assert.match(webview.html, /Keys are typed in a terminal QBuddy opens, where they are not shown/);
       assert.ok(!webview.html.includes('crn:'));
       assert.match(fs.readFileSync(heard, 'utf8'), /\["watch"/);
+      // What doctor says is still missing, beyond the key the tab names itself, and a button that builds it.
+      await until(() => webview.html.includes('Still needed: zunde\'s session image is not built (qbuddy zunde build).')
+        || webview.html.includes('Still needed: zunde&#39;s session image is not built (qbuddy zunde build).'));
+      assert.match(webview.html, /data-do="setup" data-value="zunde">Build what cards and jobs run in…/);
+      assert.ok(!webview.html.includes('its key is not kept'));
+
+      // The key's button runs the command in a terminal of QBuddy's own, where QBuddy asks: nothing is typed here.
+      const before = terminals.length;
+      webview.handler({ do: 'setup', value: 'cards' });
+      await until(() => terminals.length === before + 1 && terminals[before].typed.length === 1);
+      assert.strictEqual(terminals[before].name, 'QBuddy: set up');
+      assert.ok(terminals[before].shown);
+      assert.deepStrictEqual(terminals[before].typed, [[`'${fake}' key model`, true]]);
+      // IBM's key is kept already, by the stand-in: setting up jobs goes on to the instance and the ceiling.
+      webview.handler({ do: 'setup', value: 'jobs' });
+      await until(() => terminals[before].typed.length === 2);
+      assert.deepStrictEqual(terminals[before].typed[1], [`'${fake}' hardware`, true]);
+      assert.strictEqual(terminals.length, before + 1, 'the same terminal is used again');
+
+      // OpenAI, chosen with one click: `qbuddy model openai`, and the tab then names OpenAI's key.
+      pressed.push(undefined);
+      webview.handler({ do: 'provider', value: 'openai' });
+      await until(() => fs.readFileSync(heard, 'utf8').includes('["model","openai"]'));
+      await until(() => told.some((m) => m.startsWith('QBuddy: cards are now written by gpt-6.2-sol.')));
+      assert.ok(notices.some((n) => n.items.includes('Keep OpenAI’s key…')));
+      webview.handler({ do: 'tab', tab: 'findings' });
+      webview.handler({ do: 'tab', tab: 'cards' });
+      await until(() => /data-value="openai" aria-pressed="true"/.test(webview.html));
+      assert.match(webview.html, /No key is kept for OpenAI yet\./);
+      assert.match(webview.html, /Keep OpenAI’s key…/);
+      // Nothing else is taken for a provider: no command is made of what a page sends.
+      webview.handler({ do: 'provider', value: 'compatible http://x' });
+      webview.handler({ do: 'setup', value: 'key model; rm -rf ~' });
+      assert.strictEqual(terminals[before].typed.length, 2);
     } finally {
       await extension.deactivate();
       fs.rmSync(root, { recursive: true, force: true });
@@ -703,6 +786,42 @@ test('a folder with Qiskit programs and no qbuddy.toml is offered QBuddy, set up
       fs.rmSync(root, { recursive: true, force: true });
     }
   });
+
+test('the goal\'s device offline is said once, and one click changes the goal to the least busy one online', async () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'qbuddy-vscode-'));
+  const toml = path.join(root, 'qbuddy.toml');
+  fs.writeFileSync(toml, '[goal]\ndevice = "ibm_fez"   # the lessons\' device\naccuracy = 0.1\n\n[build]\nrun = ["bell.py"]\n');
+  fs.writeFileSync(path.join(root, 'bell.py'), 'from qiskit_ibm_runtime import SamplerV2\n');
+  const listed = { event: 'devices', least_busy: 'ibm_kingston', devices: [
+    { name: 'ibm_fez', qubits: 156, online: false, queue_length: 29 },
+    { name: 'ibm_kingston', qubits: 156, online: true, queue_length: 1 }] };
+  const { fake } = goalQbuddy(root, [
+    { event: 'goal', found: true, goal: { device: 'ibm_fez', accuracy: 0.1, run: ['bell.py'] }, problems: [] },
+    { event: 'watching', root, files: 1 },
+    { event: 'hardware', gateway_port: 1, adapter_port: 2, window: { ceiling_s: 60, used_s: 0, reserved_s: 0 } },
+    listed, Object.assign({ again: true }, listed)]);
+  config.command = fake;
+  vscode.workspace.workspaceFolders = [{ uri: { fsPath: root } }];
+  pressed.push('Use ibm_kingston');
+  const context = { subscriptions: [] };
+  try {
+    extension.activate(context);
+    const said = 'QBuddy: ibm_fez, the goal\'s device, is offline now: IBM runs no job on it until it is back. ' +
+      'ibm_kingston is the least busy device online.';
+    await until(() => told.includes(said));
+    assert.deepStrictEqual(notices.find((n) => n.message === said).items, ['Use ibm_kingston', 'Open the goal']);
+    // One click: the device's line is written, its comment kept, and nothing else changes.
+    await until(() => fs.readFileSync(toml, 'utf8').includes('device = "ibm_kingston"'));
+    assert.strictEqual(fs.readFileSync(toml, 'utf8'),
+      '[goal]\ndevice = "ibm_kingston"   # the lessons\' device\naccuracy = 0.1\n\n[build]\nrun = ["bell.py"]\n');
+    // Said once for the device, though the devices were listed twice.
+    await new Promise((resolve) => setTimeout(resolve, 200));
+    assert.strictEqual(told.filter((m) => m === said).length, 1);
+  } finally {
+    await extension.deactivate();
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
 
 // ---------------------------------------------------------------- getting started
 
@@ -935,5 +1054,247 @@ test('a watch that cannot start, on a machine not set up, offers getting started
     pressed.length = 0;
     await extension.deactivate();
     fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+// A folder QBuddy watches, whose stand-in watch shows one finding that matters, and stays until it is stopped.
+function watchedWithAFinding(root) {
+  fs.mkdirSync(root, { recursive: true });
+  fs.writeFileSync(path.join(root, 'qbuddy.toml'), 'device = "ibm_fez"\n');
+  fs.writeFileSync(path.join(root, 'bell.py'), `from qiskit import QuantumCircuit\nqc = QuantumCircuit(2)\n    ${OLD}\n`);
+  const events = path.join(root, 'events.jsonl');
+  fs.writeFileSync(events, EVENTS.slice(0, 5).map((e) => JSON.stringify(e)).join('\n') + '\n');
+  const fake = path.join(root, 'qbuddy');
+  fs.writeFileSync(fake, `#!${process.execPath}
+const fs = require('fs');
+if (process.argv[2] !== 'watch') process.exit(0);
+process.stdout.write(fs.readFileSync(${JSON.stringify(events)}, 'utf8'));
+process.stdin.resume();
+process.on('SIGTERM', () => { process.stdout.write('{"event":"stopped"}\\n'); process.exit(0); });
+`, { mode: 0o755 });
+  return fake;
+}
+
+const reviewSays = 'QBuddy has marked findings in your own code on three days now. If it has helped, a review tells ' +
+  'the next developer what to expect.';
+
+test('the tour\'s findings never count toward asking for a review, and a first day of the developer\'s own is only ' +
+  'counted', async () => {
+  const review = require('../lib/review');
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'qbuddy-vscode-'));
+  const kept = new Map([['readyForReadings', true]]);
+  const globalState = { get: (key) => kept.get(key), update: (key, value) => { kept.set(key, value); return Promise.resolve(); } };
+  notices.length = 0;
+  try {
+    for (const folder of [path.join(root, 'qbuddy-tour'), path.join(root, 'bell')]) {
+      config.command = watchedWithAFinding(folder);
+      vscode.workspace.workspaceFolders = [{ uri: { fsPath: folder } }];
+      extension.activate({ subscriptions: [], globalState });
+      await until(() => (registered.diagnostics.get(path.join(folder, 'bell.py')) || []).length === 1);
+      await new Promise((resolve) => setTimeout(resolve, 300));   // refreshed more than once
+      await extension.deactivate();
+      if (folder.endsWith('qbuddy-tour')) assert.strictEqual(kept.get('review'), undefined);
+    }
+    assert.deepStrictEqual(kept.get('review'), { days: [review.day()], asked: 0, next: null, done: false });
+    assert.deepStrictEqual(notices.filter((n) => n.message === reviewSays), []);
+  } finally {
+    await extension.deactivate();
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('on the third day with findings in the developer\'s own code, QBuddy asks for a review, once; Write a review ' +
+  'opens the page VS Code links an extension\'s stars to', async () => {
+  const review = require('../lib/review');
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'qbuddy-vscode-'));
+  const today = review.day();
+  const app = path.join(root, 'app');
+  fs.mkdirSync(app);
+  fs.writeFileSync(path.join(app, 'product.json'), JSON.stringify({ extensionsGallery: {
+    itemUrl: 'https://gallery.example/items' } }));
+  vscode.env.appRoot = app;
+  const asks = () => notices.filter((n) => n.message === reviewSays);
+  try {
+    for (const [scheme, opened] of [
+      ['vscode', { browsed: ['https://gallery.example/items?itemName=qbuddy.qbuddy&ssr=false#review-details'], executed: [] }],
+      // An editor built from VS Code's code, with a gallery of its own: QBuddy's page in its Extensions view.
+      ['vscodium', { browsed: [], executed: [['extension.open', 'qbuddy.qbuddy']] }]]) {
+      const folder = path.join(root, scheme);
+      const kept = new Map([['readyForReadings', true],
+        ['review', { days: [review.later(today, -5), review.later(today, -1)] }]]);
+      const globalState = { get: (key) => kept.get(key), update: (key, value) => { kept.set(key, value); return Promise.resolve(); } };
+      vscode.env.uriScheme = scheme;
+      config.command = watchedWithAFinding(folder);
+      vscode.workspace.workspaceFolders = [{ uri: { fsPath: folder } }];
+      notices.length = 0;
+      browsed.length = 0;
+      executed.length = 0;
+      pressed.push('Write a review');
+      extension.activate({ subscriptions: [], globalState });
+      await until(() => kept.get('review').done === true);
+      assert.deepStrictEqual(asks().map((n) => n.items), [['Write a review', 'Not now', "Don't ask again"]]);
+      assert.deepStrictEqual(kept.get('review'), { days: [review.later(today, -5), review.later(today, -1), today],
+        asked: 1, next: review.later(today, review.AGAIN_DAYS), done: true });
+      assert.deepStrictEqual({ browsed, executed: executed.filter((e) => e[0] === 'extension.open') }, opened);
+      await new Promise((resolve) => setTimeout(resolve, 300));   // refreshed again: not asked again
+      await extension.deactivate();
+      assert.strictEqual(asks().length, 1);
+    }
+  } finally {
+    await extension.deactivate();
+    vscode.env.uriScheme = 'vscode';
+    vscode.env.appRoot = null;
+    pressed.length = 0;
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('"Not now", or the review\'s notice closed, keeps quiet for two weeks', async () => {
+  const review = require('../lib/review');
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'qbuddy-vscode-'));
+  const today = review.day();
+  const kept = new Map([['readyForReadings', true],
+    ['review', { days: [review.later(today, -2), review.later(today, -1)] }]]);
+  const globalState = { get: (key) => kept.get(key), update: (key, value) => { kept.set(key, value); return Promise.resolve(); } };
+  config.command = watchedWithAFinding(path.join(root, 'bell'));
+  vscode.workspace.workspaceFolders = [{ uri: { fsPath: path.join(root, 'bell') } }];
+  notices.length = 0;
+  browsed.length = 0;
+  pressed.push('Not now');
+  try {
+    extension.activate({ subscriptions: [], globalState });
+    await until(() => kept.get('review') && kept.get('review').asked === 1 && pressed.length === 0);
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    await extension.deactivate();
+    assert.deepStrictEqual(kept.get('review'), { days: [review.later(today, -2), review.later(today, -1), today],
+      asked: 1, next: review.later(today, review.AGAIN_DAYS), done: false });
+    assert.strictEqual(notices.filter((n) => n.message === reviewSays).length, 1);
+    assert.deepStrictEqual(browsed, []);
+  } finally {
+    await extension.deactivate();
+    pressed.length = 0;
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+// A stand-in qbuddy that says what is set up as the file set-up.json beside it says: {limit, key, at}. Its watch
+// says the limit it started with, as a watch does.
+function settingUpQbuddy(root) {
+  const fake = path.join(root, 'qbuddy');
+  const heard = path.join(root, 'heard.txt');
+  const state = path.join(root, 'set-up.json');
+  fs.writeFileSync(fake, `#!${process.execPath}
+const fs = require('fs');
+const set = JSON.parse(fs.readFileSync(${JSON.stringify(state)}, 'utf8'));
+const verb = process.argv[2];
+const say = (what) => { process.stdout.write(JSON.stringify(what) + '\\n'); process.exit(0); };
+if (verb === 'model') say({ provider: 'anthropic', model: 'claude-opus-5-5', provider_name: 'Anthropic', key_kept: set.key,
+  suggested: { anthropic: 'claude-opus-5-5', openai: 'gpt-6.2-sol' } });
+if (verb === 'hardware') say({ instance: null, window_ceiling_seconds: null, used_s: 0, reserved_s: 0, key_kept: false });
+if (verb === 'doctor') say(Object.assign({ ready: { readings: true, cards: set.key, jobs: false }, checks: [
+  { group: 'readings', name: 'podman', ok: true, said: 'podman version 5.7.0' },
+  { group: 'cards', name: 'model-key', ok: set.key, said: set.key ? 'its key is kept' : 'its key is not kept', fix: 'qbuddy key model' }] },
+  set.old ? {} : { daily_usd: set.limit, keys_kept_at: { cards: set.at, jobs: null } }));
+if (verb !== 'watch') process.exit(0);
+fs.appendFileSync(${JSON.stringify(heard)}, JSON.stringify(['watch', set.key && set.limit ? set.limit : null]) + '\\n');
+process.stdout.write(JSON.stringify(set.key && set.limit
+  ? { event: 'cards', most: null, daily_usd: set.limit, spent_today_usd: 0, provider: 'Anthropic' }
+  : { event: 'cards', most: 0, daily_usd: null, asking: false, off: 'no key is kept for Anthropic, who writes the cards: qbuddy key model' }) + '\\n');
+process.stdin.resume();
+process.on('SIGTERM', () => process.exit(0));
+`, { mode: 0o755 });
+  const set = (what) => fs.writeFileSync(state, JSON.stringify(what));
+  const watches = () => (fs.existsSync(heard) ? fs.readFileSync(heard, 'utf8').trim().split('\n').filter(Boolean).map((l) => JSON.parse(l)[1]) : []);
+  return { fake, set, watches };
+}
+
+const rest = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+// Every command typed into a terminal so far, whichever terminal: the set-up terminal is one, used again.
+const typedSoFar = () => terminals.flatMap((t) => t.typed.map(([text]) => text));
+
+test('Set up cards: the watch runs on while the questions are answered, starts again once when cards are whole, ' +
+  'and the limit set is the limit said and shown', async () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'qbuddy-vscode-'));
+  fs.writeFileSync(path.join(root, 'qbuddy.toml'), 'device = "ibm_fez"\n');
+  const { fake, set, watches } = settingUpQbuddy(root);
+  set({ limit: null, key: false, at: null });
+  config.command = fake;
+  vscode.workspace.workspaceFolders = [{ uri: { fsPath: root } }];
+  told.length = 0;
+  try {
+    extension.activate({ subscriptions: [] });
+    await until(() => watches().length === 1);
+    vscode.commands.executeCommand('qbuddy.showPanel');
+    await until(() => webview);
+    webview.handler({ do: 'tab', tab: 'cards' });
+    await until(() => webview.html.includes('No key is kept for Anthropic yet.'));
+    assert.match(webview.html, /data-do="limit" data-value="0" aria-pressed="true"/);
+    const before = typedSoFar().length;
+    webview.handler({ do: 'setup', value: 'cards' });
+    await until(() => typedSoFar().length === before + 1);
+    assert.strictEqual(typedSoFar()[before], `'${fake}' key model`);
+
+    // The limit is answered first: nothing a watch could use has changed, and the watch is left running.
+    set({ limit: 1, key: false, at: null });
+    await extension.setUpChanged();
+    await rest(400);
+    assert.deepStrictEqual(watches(), [null]);
+    assert.ok(!told.some((m) => m.includes('cards are set up')));
+
+    // The key is kept: cards are whole. One restart, with the limit; the notice says the limit that is set.
+    set({ limit: 1, key: true, at: 1766000000000 });
+    await extension.setUpChanged();
+    await until(() => watches().length === 2);
+    assert.deepStrictEqual(watches(), [null, 1]);
+    await until(() => told.some((m) => m === 'QBuddy: cards are set up. QBuddy has started again to use them: a card ' +
+      'is written for each finding that matters, up to $1.00 a day.'));
+    webview.handler({ do: 'tab', tab: 'cards' });
+    await until(() => /data-do="limit" data-value="1" aria-pressed="true"/.test(webview.html));
+    await until(() => webview.html.includes('A key is kept for Anthropic.'));
+    await until(() => /Today(&#39;|')s cards: \$0\.00 of \$1\.00\./.test(webview.html));
+
+    // Nothing changed: nothing starts again, and nothing is said twice.
+    await extension.setUpChanged();
+    await rest(400);
+    assert.strictEqual(watches().length, 2);
+    assert.strictEqual(told.filter((m) => m.includes('cards are set up')).length, 1);
+
+    // Another key kept from the same terminal: the watch takes it up, and cards were set up already.
+    set({ limit: 1, key: true, at: 1766000060000 });
+    await extension.setUpChanged();
+    await until(() => watches().length === 3);
+    assert.strictEqual(told.filter((m) => m.includes('cards are set up')).length, 1);
+  } finally {
+    await extension.deactivate();
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('Set up cards with no daily limit says that none is asked for by itself; a QBuddy that does not say the limit ' +
+  'is not made to', async () => {
+  for (const [old, said] of [[false, 'QBuddy: cards are set up, and none is asked for by itself: no daily limit is set. ' +
+    'Choose one under Cards & hardware.'], [true, 'QBuddy: cards are set up. QBuddy has started again to use them: a ' +
+    'card is written for each finding that matters, up to your daily limit.']]) {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'qbuddy-vscode-'));
+    fs.writeFileSync(path.join(root, 'qbuddy.toml'), 'device = "ibm_fez"\n');
+    const { fake, set, watches } = settingUpQbuddy(root);
+    set({ limit: null, key: false, at: null, old });
+    config.command = fake;
+    vscode.workspace.workspaceFolders = [{ uri: { fsPath: root } }];
+    told.length = 0;
+    try {
+      extension.activate({ subscriptions: [] });
+      await until(() => watches().length === 1);
+      const before = typedSoFar().length;
+      vscode.commands.executeCommand('qbuddy.setup.cards');
+      await until(() => typedSoFar().length === before + 1);
+      set({ limit: null, key: true, at: 1766000000000, old });
+      await extension.setUpChanged();
+      await until(() => watches().length === 2);
+      await until(() => told.includes(said));
+    } finally {
+      await extension.deactivate();
+      fs.rmSync(root, { recursive: true, force: true });
+    }
   }
 });

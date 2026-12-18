@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """Packs the JupyterLab extension into a wheel with nothing but the standard library, from what `npm run build` made.
 
-    python3 -I editors/jupyterlab/package.py [OUT]   writes OUT, by default editors/jupyterlab/qbuddy_jupyterlab-VERSION-py3-none-any.whl
+    python3 -I editors/jupyterlab/package.py [OUT] [--without-zunde]
+                                                     writes OUT, by default editors/jupyterlab/qbuddy_jupyterlab-VERSION-py3-none-any.whl
 
 Then, in the Python environment JupyterLab runs from: pip install qbuddy_jupyterlab-VERSION-py3-none-any.whl
 
@@ -11,7 +12,11 @@ The wheel holds:
 - the setting that turns the server's part on: etc/jupyter/jupyter_server_config.d/qbuddy_jupyterlab.json;
 - QBuddy itself, as VS Code's extension carries it (editors/vscode/package.py makes the same list): in
   qbuddy_jupyterlab/qbuddy/, marked by its file .bundled, with the `qbuddy` command that runs it
-  (qbuddy_jupyterlab/launcher.py). bin/qbuddy keeps the mode that lets it run.
+  (qbuddy_jupyterlab/launcher.py). bin/qbuddy keeps the mode that lets it run;
+- zunde, as VS Code's extension carries it too, in qbuddy_jupyterlab/qbuddy/zunde-dist/: what `bin/qbuddy zunde dist`
+  made, each file as its manifest names it (editors/vscode/package.py says more). Its two programs are for Linux on
+  x86-64, and QBuddy uses them only there: the wheel stays one for any machine, and on another QBuddy says what it
+  needs instead. --without-zunde packs a wheel without it.
 
 It is the package PyPI takes: its metadata names the repository, its issues and the getting-started guide, and its
 description is the README, with its links to other files of the repository made links to them on GitHub, as the VS
@@ -66,18 +71,16 @@ BUNDLED = f"{NAME}/qbuddy"   # where QBuddy is in the wheel
 
 
 def executable(path):
-    """Whether the entry PATH of the wheel is a file of the checkout's that its owner may run."""
-    if not path.startswith(BUNDLED + "/"):
-        return False
-    source = REPOSITORY / path[len(BUNDLED) + 1:]
-    return source.is_file() and bool(source.stat().st_mode & 0o100)
+    """Whether the entry PATH of the wheel is a file its owner may run: one of the checkout's, or of zunde's programs."""
+    return vscode_packer().executable(path, BUNDLED)
 
 
 def digest(data):
     return "sha256=" + base64.urlsafe_b64encode(hashlib.sha256(data).digest()).rstrip(b"=").decode()
 
 
-def contents(version):
+def contents(version, zunde=None):
+    """Each entry of the wheel. ZUNDE: what the VS Code packer's zunde_dist() gave, to come inside; None for none."""
     built = HERE / NAME / "labextension"
     if not (built / "package.json").exists():
         sys.exit(f"{built} is not built: run `npm run build` in {HERE} first")
@@ -95,6 +98,8 @@ def contents(version):
     for name in packer.bundle():
         files[f"{BUNDLED}/{name}"] = (REPOSITORY / name).read_bytes()
     files[f"{BUNDLED}/{packer.MARK[0]}"] = packer.MARK[1].encode()
+    for name, held in (zunde or {}).items():
+        files[f"{BUNDLED}/{packer.ZUNDE}/{name}"] = held
     for path in sorted(built.rglob("*")):
         if path.is_file():
             files[f"{data}/share/jupyter/labextensions/{LAB_NAME}/{path.relative_to(built).as_posix()}"] = path.read_bytes()
@@ -132,9 +137,12 @@ Description-Content-Type: text/markdown
 
 def main():
     version = json.loads((HERE / "package.json").read_text())["version"]
-    out = Path(sys.argv[1]) if len(sys.argv) > 1 else HERE / f"{NAME}-{version}-py3-none-any.whl"
+    packer = vscode_packer()
+    out, with_zunde = packer.arguments(sys.argv[1:], "python3 -I editors/jupyterlab/package.py")
+    out = out or HERE / f"{NAME}-{version}-py3-none-any.whl"
+    zunde = packer.zunde_dist() if with_zunde else None
     with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as wheel:
-        for path, data in contents(version).items():
+        for path, data in contents(version, zunde).items():
             entry = zipfile.ZipInfo(path, WHEN)
             entry.external_attr = (0o100755 if executable(path) else 0o100644) << 16
             entry.compress_type = zipfile.ZIP_DEFLATED

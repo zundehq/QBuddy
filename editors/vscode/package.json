@@ -1,8 +1,8 @@
 {
   "name": "qbuddy",
   "displayName": "QBuddy",
-  "description": "A quantum companion: QBuddy's findings, cards and jobs beside your Qiskit code, as you write it.",
-  "version": "0.1.1",
+  "description": "A code evaluator for quantum programs: QBuddy's findings, cards and jobs beside your Qiskit code, as you write it.",
+  "version": "0.1.2",
   "publisher": "qbuddy",
   "license": "Apache-2.0",
   "preview": true,
@@ -63,7 +63,9 @@
       { "command": "qbuddy.install.check", "title": "QBuddy: Check this machine" },
       { "command": "qbuddy.install.machine", "title": "QBuddy: Install Podman and OpenShell" },
       { "command": "qbuddy.install.image", "title": "QBuddy: Build the sandbox" },
-      { "command": "qbuddy.install.tour", "title": "QBuddy: Open the tour" }
+      { "command": "qbuddy.install.tour", "title": "QBuddy: Open the tour" },
+      { "command": "qbuddy.setup.cards", "title": "QBuddy: Set up cards" },
+      { "command": "qbuddy.setup.jobs", "title": "QBuddy: Set up IBM's hardware" }
     ],
     "walkthroughs": [
       {
@@ -95,7 +97,7 @@
           {
             "id": "more",
             "title": "Cards and IBM's hardware, when you want them",
-            "description": "Cards are written by a model on your own key, and jobs run on your own IBM Quantum plan. Each needs a little more, typed into a terminal here.\n[Check what they need](command:qbuddy.install.check)",
+            "description": "Cards are written by a model on your own key, Anthropic's or OpenAI's. Jobs run on your own IBM Quantum plan; the free Open Plan is enough. QBuddy asks for each thing it needs in a terminal here, one at a time.\n[Set up cards](command:qbuddy.setup.cards)\n[Set up IBM's hardware](command:qbuddy.setup.jobs)",
             "media": { "markdown": "walkthrough/more.md" },
             "completionEvents": ["onContext:qbuddy.ready.cards", "onContext:qbuddy.ready.jobs"]
           }
@@ -133,6 +135,6 @@
     }
   },
   "scripts": {
-    "test": "node --test test/model.test.js test/present.test.js test/goalform.test.js test/install.test.js test/extension.test.js"
+    "test": "node --test test/model.test.js test/present.test.js test/goalform.test.js test/install.test.js test/review.test.js test/extension.test.js"
   }
 }

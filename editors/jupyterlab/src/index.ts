@@ -30,17 +30,22 @@ const { Model, IN_FLIGHT, ENDED_WITHOUT } = require('../../vscode/lib/model');
 const present = require('../../vscode/lib/present');
 const goalform = require('../../vscode/lib/goalform');
 const install = require('../../vscode/lib/install');
+const review = require('../../vscode/lib/review');
 
 const PLUGIN = 'qbuddy-jupyterlab:plugin';
 const PANEL = 'qbuddy-panel';
 const RETRY_MS = 5000;
 const BUILD_POLL_MS = 1000;
 const INSTALL_CHECK_MS = 10000;          // while a command typed into a terminal may be installing
+const SETUP_CHECK_MS = 5000;             // while a set-up command's questions may be being answered in a terminal
+const SETUP_CHECKS = 360;                // for half an hour
 const INSTALL_CHECKS = 180;              // for at most half an hour
 const QUIET_MS = 400;                    // a terminal's shell has said its prompt when it says nothing more for this
 const GETTING_STARTED = 'https://github.com/zundehq/QBuddy/blob/main/docs/getting-started.md';
 const TOUR_OFFERED = 'qbuddy:tour-offered';   // in the browser's storage, once the tour has been offered or opened
 const TOUR_OFFER_AFTER_MS = 2000;            // after JupyterLab has restored what was open, and its projects started
+const REVIEW_KEPT = 'qbuddy:review';   // in the browser's storage: when QBuddy asks how it has gone (lib/review.js)
+const FEEDBACK = 'https://github.com/zundehq/QBuddy/issues/new';
 
 const beaker = new LabIcon({
   name: 'qbuddy:beaker',
@@ -151,6 +156,8 @@ async function poll(session: Session): Promise<void> {
         if (session.model.take(event)) changed = true;
         if (!replay) tell(session, event);
       }
+      // The goal's device offline, as the devices are listed now: said once for the device, in a page opened later too.
+      if (events.some((event: any) => event && event.event === 'devices')) tellUnavailable(session);
       if (replay) {
         for (const event of events) {
           if (event && event.event === 'job' && event.standing === 'offered') tell(session, event);
@@ -507,6 +514,47 @@ function refresh(): void {
     }
   }
   panel.render();
+  let own = 0;   // findings in the developer's own code: not the tour's
+  for (const session of sessions.values()) if (!review.isTour(session.project)) own += session.model.items().length;
+  if (own) askHowItWent();
+}
+
+// QBuddy has shown findings in the developer's own code: the day is counted, and on the third such day QBuddy asks how
+// it has gone, with "Not now" and "Don't ask again" (lib/review.js says when, and how often). PyPI has no reviews: the
+// answer is a word on GitHub. Nothing of it is sent, and in a browser that keeps nothing for the page QBuddy never asks.
+function askHowItWent(): void {
+  const today = review.day();
+  try {
+    let kept: any = null;
+    try {
+      kept = JSON.parse(window.localStorage.getItem(REVIEW_KEPT) || 'null');
+    } catch (error) {
+      kept = null;   // not QBuddy's: read as nothing kept
+    }
+    const counted = review.counted(kept, today);
+    if (counted) {
+      kept = counted;
+      window.localStorage.setItem(REVIEW_KEPT, JSON.stringify(kept));
+    }
+    if (!review.due(kept, today)) return;
+    window.localStorage.setItem(REVIEW_KEPT, JSON.stringify(review.asking(kept, today)));
+  } catch (error) {
+    return;
+  }
+  const answer = (said: string) => {
+    try {
+      const kept = JSON.parse(window.localStorage.getItem(REVIEW_KEPT) || 'null');
+      window.localStorage.setItem(REVIEW_KEPT, JSON.stringify(review.answered(kept, said)));
+    } catch (error) {
+      // Kept as asked: "Not now".
+    }
+    if (said === 'review') window.open(FEEDBACK, '_blank', 'noopener');
+  };
+  notify('info', 'QBuddy has marked findings in your own code on three days now. How has it gone? A word on GitHub ' +
+    'helps the next version.', { autoClose: false, actions: [
+    { label: 'Tell us', callback: () => answer('review') },
+    { label: 'Not now', callback: () => answer('later') },
+    { label: "Don't ask again", callback: () => answer('never') }] });
 }
 
 function schedule(): void {
@@ -606,7 +654,25 @@ function notify(type: 'info' | 'warning' | 'success' | 'error', message: string,
 // What a job measured, said to fit in a notice: the result as the panel says it, and the QPU time it used.
 function measuredShort(job: any): string {
   const used = typeof job.usage_s === 'number' ? ` Used ${Math.round(job.usage_s * 10) / 10} s of QPU time.` : '';
-  return `QBuddy: ${job.entry || 'the job'} on ${job.device || 'IBM'}: ${present.resultLine(job) || 'measured'}.${used}`;
+  // A reason that ends its own sentence is not given a second full stop.
+  const said = (present.resultLine(job) || 'measured').replace(/[.\s]+$/, '');
+  return `QBuddy: ${job.entry || 'the job'} on ${job.device || 'IBM'}: ${said}.${used}`;
+}
+
+// The goal's device is offline, or not one the instance offers: said once for the device, with the least busy one
+// online, which the goal's form then opens with, for the developer to save.
+const toldUnavailable = new Map<string, string>();   // project -> the device it was said of
+
+function tellUnavailable(session: Session): void {
+  const device = session.model.goal && session.model.goal.device;
+  const why = goalform.unavailable(session.model.live(), device);
+  if (!why || toldUnavailable.get(session.project) === device) return;
+  toldUnavailable.set(session.project, device);
+  const least = session.model.leastBusy && session.model.leastBusy !== device ? session.model.leastBusy : null;
+  notify('warning', `QBuddy: ${device}, the goal's device, ${why === 'offline' ? 'is offline now' : 'is not one your ' +
+    'IBM instance offers'}.${least ? ` ${least} is the least busy online.` : ''}`, { autoClose: false,
+    actions: [{ label: least ? `Use ${least}…` : 'Change the goal…',
+      callback: () => { editGoal(session, least ? { device: least } : null); } }] });
 }
 
 function tell(session: Session, event: any): void {
@@ -674,7 +740,7 @@ let goalOpen: { session: Session; form: any; live: string } | null = null;
 // `qbuddy goal --set`, which writes only the lines that change, if the file is as the form read it. With hardware
 // on, the watch lists the devices again as it opens, so that their queues are of now, and ranks them for the goal's
 // programs (decision 0026).
-async function editGoal(session: Session): Promise<void> {
+async function editGoal(session: Session, preset: { device: string } | null = null): Promise<void> {
   if (goalOpen) return;
   const read = await call('GET', `goal?project=${encodeURIComponent(session.project)}`);
   if (read.status !== 200) {
@@ -688,7 +754,7 @@ async function editGoal(session: Session): Promise<void> {
   }
   const body = new Widget();
   body.addClass('qbuddy-goal-form');
-  body.node.innerHTML = goalform.formHtml(described, session.model.live(), 'goal', false) +
+  body.node.innerHTML = goalform.formHtml(described, session.model.live(), 'goal', false, preset) +
     '<p class="qb-hint">Saved in qbuddy.toml. Your comments are kept.</p>';
   const fix = (described.problems || []).length > 0;
   const open = Dialog.createButton({ label: 'Open qbuddy.toml', displayType: 'default', accept: false });
@@ -933,6 +999,8 @@ class QBuddyPanel extends Widget {
       buildImage();
     } else if (data.do === 'tour') {
       openTour();
+    } else if (data.do === 'setup-cards' || data.do === 'setup-jobs') {
+      setUpInTerminal(data.do === 'setup-cards' ? 'cards' : 'jobs');
     } else if (data.do === 'hide-start') {
       startAsked = false;
       this.render();
@@ -1023,6 +1091,7 @@ let setupOffered = false;          // the notice that QBuddy is not set up: once
 let setupNotice: string | null = null;
 let installChecks = 0;             // the checks left while a command typed into a terminal may be installing
 let followingBuild = false;
+let hardwareSetting: any = null;   // JupyterLab's settings of QBuddy's, to turn jobs on from a notice
 
 function ready(): any {
   return install.readiness(machine);
@@ -1098,10 +1167,12 @@ function startHtml(): string {
   const toBuild = now.image ? '' : `${building}<div class="actions">` +
     `${button('build', build.state === 'building' ? 'Building…' : 'Build it', now.machine && build.state !== 'building')}</div>`;
   const toTour = `<div class="actions">${button('tour', 'Open the tour', true, !now.image)}</div>`;
-  const later = now.readings ? `<p class="quiet">Cards and IBM's hardware, when you want them: cards are written by a ` +
-    `model on your own key, and jobs run on your own IBM Quantum plan. Each needs a little more, typed into a terminal: ` +
-    `<a href="${GETTING_STARTED}" target="_blank" rel="noopener">getting started</a> says how. Cards: ` +
-    `${now.cards ? 'ready' : 'not yet'} · jobs: ${now.jobs ? 'ready' : 'not yet'}.</p>` : '';
+  const later = now.readings ? `<h3>Cards and IBM's hardware, when you want them</h3><p class="quiet">Cards are ` +
+    `written by a model on your own key, Anthropic's or OpenAI's. Jobs run on your own IBM Quantum plan; the free ` +
+    `Open Plan is enough. QBuddy asks for each thing it needs in a terminal, one at a time, and a key is not shown ` +
+    `as you type it. <a href="${GETTING_STARTED}" target="_blank" rel="noopener">Getting started</a> says what each ` +
+    `costs.</p><div class="actions">${button('setup-cards', now.cards ? 'Cards: ready' : 'Set up cards', true, now.cards)}` +
+    `${button('setup-jobs', now.jobs ? 'IBM\'s hardware: ready' : 'Set up IBM\'s hardware', true, now.jobs)}</div>` : '';
   const checked = (machine.checks || []).length
     ? `<details><summary>What QBuddy checked</summary><pre>${e(install.lines(machine).join('\n').trim())}</pre></details>` : '';
   const hide = startAsked && now.readings ? `<div class="actions">${button('hide-start', 'Hide', true, true)}</div>` : '';
@@ -1138,7 +1209,7 @@ async function installMachine(): Promise<void> {
     buttons: [Dialog.okButton()] });
     return;
   }
-  typeInto(widget, command.text);
+  typeInto(widget, command.text, 'QBuddy: install');
   notify('info', 'QBuddy typed the command that installs what this machine lacks into a terminal. Read it, press ' +
     'Enter there, and give your password when sudo asks.', { autoClose: false,
     actions: [{ label: 'Check again', callback: () => checkMachine(false) }] });
@@ -1147,9 +1218,82 @@ async function installMachine(): Promise<void> {
   if (waiting) waitForInstall();
 }
 
-// TEXT, typed into the terminal of WIDGET once its shell has said its prompt, with no Enter after it. The tab is named
-// then: JupyterLab names it when the terminal connects.
-function typeInto(widget: any, text: string): void {
+// One of QBuddy's set-up commands, run in a terminal of JupyterLab's, where QBuddy asks its questions one at a time:
+// who writes the cards, the daily limit, the key (typed there, not shown, and never seen by the page); or IBM's key,
+// the instance's CRN and the ceiling of QPU time. The machine is checked again while they are answered, and what has
+// become ready is said.
+let setUpChecks = 0;               // the checks left while a set-up command's questions may be being answered
+
+async function setUpInTerminal(what: 'cards' | 'jobs'): Promise<void> {
+  const said = await checkMachine(false);
+  const was = ready();
+  const kept = ((said && said.checks) || []).some((c: any) => c.name === 'ibm-key' && c.ok);
+  const words = what === 'cards' ? 'key model' : kept ? 'hardware' : 'key ibm';
+  const title = what === 'cards' ? 'Set up cards' : 'Set up IBM\'s hardware';
+  // How a terminal of the server's runs the QBuddy the server runs, as a shell takes it: the server says.
+  const qbuddy = said && typeof said.qbuddy === 'string' && said.qbuddy ? said.qbuddy : null;
+  const text = `${qbuddy || 'qbuddy'} ${words}`;
+  let widget: any = null;
+  try {
+    widget = qbuddy ? await app.commands.execute('terminal:create-new') : null;
+  } catch (error) {
+    widget = null;
+  }
+  if (!widget || !widget.content || !widget.content.session) {
+    await showDialog({ title, body: textBody('Run this in a terminal on the machine JupyterLab\'s server runs on. ' +
+      'QBuddy asks for each thing it needs there:', text), buttons: [Dialog.okButton()] });
+    return;
+  }
+  typeInto(widget, `${text}\r`, 'QBuddy: set up');
+  notify('info', what === 'cards' ? 'QBuddy asks who writes the cards, for a daily limit and for the key, in the ' +
+    'terminal it opened.' : 'QBuddy asks for IBM\'s key, your instance\'s CRN and a ceiling of QPU time, in the ' +
+    'terminal it opened.', { autoClose: 10000 });
+  const waiting = setUpChecks === 0;
+  setUpChecks = SETUP_CHECKS;
+  if (waiting) waitForSetUp(was, inUse());
+}
+
+// What a watch takes, as it starts, of what is set up: [of cards, of jobs], each null until its part is ready
+// (install.js). A watch is started again when the part it uses has changed: ready now, a new limit, another key.
+function inUse(): [string, string] {
+  const [cards, jobs] = JSON.parse(install.inUse(machine));
+  return [JSON.stringify(cards), JSON.stringify(jobs)];
+}
+
+async function waitForSetUp(was: any, used: [string, string]): Promise<void> {
+  while (setUpChecks > 0) {
+    await sleep(SETUP_CHECK_MS);
+    setUpChecks -= 1;
+    await checkMachine(false);
+    const now = ready();
+    const use = inUse();
+    if (use[0] !== used[0] || (settings.hardware && use[1] !== used[1])) restartAll();
+    if (now.cards && !was.cards) {
+      const limit = install.dailyLimit(machine);
+      if (limit === null) {
+        notify('success', 'QBuddy: cards are set up, and none is asked for by itself: no daily limit is set.',
+          { autoClose: false, actions: [{ label: 'Set the limit', callback: () => setDailyLimit() }] });
+      } else {
+        const most = typeof limit === 'number' ? '$' + limit.toFixed(2) + ' a day' : 'your daily limit';
+        notify('success', 'QBuddy: cards are set up. QBuddy starts again to use them, up to ' + most + '.',
+          { autoClose: 10000 });
+      }
+    }
+    if (now.jobs && !was.jobs) {
+      notify('success', 'QBuddy: IBM\'s hardware is set up. ' + (settings.hardware ? 'Jobs are on: each is sent only ' +
+        'after your yes.' : 'Jobs stay off until you turn them on.'), { autoClose: false,
+        actions: settings.hardware || !hardwareSetting ? [] : [{ label: 'Turn on jobs',
+          callback: () => { hardwareSetting.set('hardware', true); } }] });
+    }
+    was = now;
+    used = use;
+    if (now.cards && now.jobs) setUpChecks = 0;
+  }
+}
+
+// TEXT, typed into the terminal of WIDGET once its shell has said its prompt: with no Enter after it, unless TEXT ends
+// in one. The tab is named LABEL then, and stays so: JupyterLab names it when the terminal connects.
+function typeInto(widget: any, text: string, label: string): void {
   const terminal = widget.content.session;
   let typed = false;
   let quiet: number | null = null;
@@ -1158,7 +1302,11 @@ function typeInto(widget: any, text: string): void {
     typed = true;
     terminal.messageReceived.disconnect(heard);
     terminal.send({ type: 'stdin', content: [text] });
-    widget.content.title.label = 'QBuddy: install';
+    // The tab keeps LABEL: a shell that names its window at each prompt, as bash does on Ubuntu, would name the
+    // tab after itself as soon as the command ends.
+    const title = widget.content.title;
+    title.label = label;
+    title.changed.connect(() => { if (title.label !== label) title.label = label; });
   };
   const heard = (_: any, message: any) => {
     if (message.type !== 'stdout') return;
@@ -1311,6 +1459,8 @@ const plugin: JupyterFrontEndPlugin<void> = {
           { autoClose: 6000 });
       }],
       ['qbuddy:get-started', 'QBuddy: Get started', () => getStarted()],
+      ['qbuddy:set-up-cards', 'QBuddy: Set up cards', () => setUpInTerminal('cards')],
+      ['qbuddy:set-up-jobs', 'QBuddy: Set up IBM\'s hardware', () => setUpInTerminal('jobs')],
       ['qbuddy:restart', 'QBuddy: Restart', () => restartAll()],
       ['qbuddy:stop', 'QBuddy: Stop', () => stopAll()]
     ];
@@ -1321,6 +1471,7 @@ const plugin: JupyterFrontEndPlugin<void> = {
 
     try {
       const setting = await registry.load(PLUGIN);
+      hardwareSetting = setting;
       const read = () => {
         settings = { hardware: setting.get('hardware').composite === true,
           telemetry: setting.get('telemetry').composite !== false };

@@ -98,28 +98,51 @@ def readings():
 
 def with_zunde():
     found = []
-    try:
-        zunde.check_checkout()
-        found.append(_check("zunde", "zunde", True, f"zunde at {zunde.PINNED[:7]} in {zunde.checkout()}"))
-    except zunde.ZundeError as error:
-        place = zunde.checkout()
-        fix = (f"git clone https://github.com/zundehq/zunde.git {place} && git -C {place} checkout {zunde.PINNED[:7]}"
-               if not os.path.isdir(place) else f"git -C {place} checkout {zunde.PINNED[:7]}")
-        found.append(_check("zunde", "zunde", False, str(error), fix))
-        return found
-    try:
-        zunde.program("gateway"), zunde.program("session-runner"), zunde.session_image()
-        built = True, "zunde's gateway, session runner and session image are built"
-    except zunde.ZundeError as error:
-        built = False, str(error)
-    found.append(_check("zunde", "zunde-built", built[0], built[1], "qbuddy zunde build"))
-    if not built[0]:
-        cargo = _first_line(["cargo", "--version"])
-        found.append(_check("zunde", "rust", cargo, cargo or "Rust's cargo is not installed, to build zunde",
-                            "rustup, from https://rustup.rs; then: rustup toolchain install 1.100.1 --profile minimal"))
-    node = _first_line(["node", "--version"])
-    found.append(_check("zunde", "node", node, f"Node.js {node}" if node else "Node.js is not installed",
-                        "sudo apt install -y nodejs"))
+    if zunde.uses_dist():
+        # zunde as it came with QBuddy: its programs are there, and only its session image is built, with Podman.
+        try:
+            zunde.check_dist()
+            zunde.program("gateway"), zunde.program("session-runner")
+            found.append(_check("zunde", "zunde", True, f"zunde {zunde.PINNED[:7]} came with QBuddy"))
+        except zunde.ZundeError as error:
+            # A folder others could change is mended where it is, as the words say; files that are not the manifest's
+            # are had again with the extension.
+            mended_there = "can be changed by others" in str(error)
+            found.append(_check("zunde", "zunde", False, str(error),
+                                None if mended_there else "install QBuddy's extension again"))
+            return found
+        try:
+            zunde.session_image()
+            built = True, "zunde's session image is built"
+        except zunde.ZundeError as error:
+            built = False, str(error)
+        found.append(_check("zunde", "zunde-built", built[0], built[1], "qbuddy zunde build"))
+    else:
+        try:
+            zunde.check_checkout()
+            found.append(_check("zunde", "zunde", True, f"zunde at {zunde.PINNED[:7]} in {zunde.checkout()}"))
+        except zunde.ZundeError as error:
+            place = zunde.checkout()
+            fix = (f"git clone https://github.com/zundehq/zunde.git {place} && git -C {place} checkout {zunde.PINNED[:7]}"
+                   if not os.path.isdir(place) else f"git -C {place} checkout {zunde.PINNED[:7]}")
+            # Why the zunde that came with QBuddy is not used here, if one came: it is for another machine.
+            why = zunde.dist_problem() if not os.environ.get("QBUDDY_ZUNDE") else None
+            found.append(_check("zunde", "zunde", False, f"{why}; and {error}" if why else str(error), fix))
+            return found
+        try:
+            zunde.program("gateway"), zunde.program("session-runner"), zunde.session_image()
+            built = True, "zunde's gateway, session runner and session image are built"
+        except zunde.ZundeError as error:
+            built = False, str(error)
+        found.append(_check("zunde", "zunde-built", built[0], built[1], "qbuddy zunde build"))
+        if not built[0]:
+            cargo = _first_line(["cargo", "--version"])
+            found.append(_check("zunde", "rust", cargo, cargo or "Rust's cargo is not installed, to build zunde",
+                                "rustup, from https://rustup.rs; then: rustup toolchain install 1.100.1 --profile minimal"))
+        # zunde's own script reads the adapter's lock file with Node.js before it builds the session image.
+        node = _first_line(["node", "--version"])
+        found.append(_check("zunde", "node", node, f"Node.js {node}" if node else "Node.js is not installed",
+                            "sudo apt install -y nodejs"))
     kind = _filesystem(state.folder())
     found.append(_check("zunde", "filesystem", kind in FILESYSTEMS,
                         f"QBuddy's state folder is on {kind}" if kind in FILESYSTEMS else
@@ -150,7 +173,7 @@ def for_jobs(keys):
             _check("jobs", "instance", set_up,
                    f"an IBM instance is set, and a ceiling of {ceiling} s in any 28 days" if set_up else
                    "no IBM instance is set" if not instance else "no ceiling of QPU time is set",
-                   "qbuddy hardware --instance CRN --ceiling 120")]
+                   "qbuddy hardware")]
 
 
 def examine():
@@ -161,7 +184,36 @@ def examine():
     def ready(*groups):
         return all(c["ok"] for c in found if c["group"] in groups)
     return {"checks": found, "ready": {"readings": ready("readings"), "cards": ready("readings", "zunde", "cards"),
-                                       "jobs": ready("readings", "zunde", "jobs")}}
+                                       "jobs": ready("readings", "zunde", "jobs")},
+            # What a watch takes from the state as it starts, for an editor to see that it has changed: the daily
+            # limit on cards (None: no card is asked for by itself), and when a key was last kept, never a key.
+            "daily_usd": carding.daily_limit(state.folder()), "keys_kept_at": keys_kept_at()}
+
+
+KEYS_KEPT_AT = "keys-kept-at.json"   # beside the vault: when `qbuddy key` last kept each key, by the key's name
+
+
+def _kept_at(folder):
+    try:
+        with open(os.path.join(folder, KEYS_KEPT_AT)) as file:
+            said = json.load(file)
+    except (OSError, ValueError):
+        return {}
+    return {name: at for name, at in said.items() if isinstance(at, int) and not isinstance(at, bool)} \
+        if isinstance(said, dict) else {}
+
+
+def note_key_kept(folder, name, at_ms):
+    """Writes down, in zunde's FOLDER of QBuddy's state, that the key NAME was kept at AT_MS: when, never the key."""
+    state.write_private(os.path.join(folder, KEYS_KEPT_AT), json.dumps(dict(_kept_at(folder), **{name: at_ms})).encode())
+
+
+def keys_kept_at(folder=None):
+    """When `qbuddy key` last kept a key for cards (any model provider's), and for jobs (IBM's), in milliseconds
+    since 1970, as it wrote it down: {"cards", "jobs"}, each None if it never did, or did before it wrote this."""
+    kept = _kept_at(os.path.join(folder or state.folder(), "zunde"))
+    cards = [at for name, at in kept.items() if name != "ibm_key"]
+    return {"cards": max(cards) if cards else None, "jobs": kept.get("ibm_key")}
 
 
 def main(as_json=False):
@@ -178,4 +230,7 @@ def main(as_json=False):
             if check["fix"]:
                 print(f"      {check['fix']}")
         print("\nReady: " + " · ".join(f"{what} {'yes' if ok else 'no'}" for what, ok in said["ready"].items()))
+        if said["ready"]["cards"]:
+            print(f"Cards may cost up to ${said['daily_usd']:.2f} a day." if said["daily_usd"] else
+                  "No card is asked for by itself: no daily limit is set (qbuddy cards --daily-usd 1).")
     return 0 if said["ready"]["readings"] else 1

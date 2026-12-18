@@ -1,30 +1,25 @@
 # Cards and IBM's hardware
 
 Both go through [zunde](https://github.com/zundehq/zunde)'s gateway, which lets each card, edit and job through once,
-and records it. In a terminal here, where `qbuddy` is ready:
+and records it. zunde came with this extension: there is nothing more to install.
 
-**zunde**, once: its checkout at `~/zunde`, and the Rust toolchain from [rustup](https://rustup.rs)
+**Cards**, written by a model on your own key, up to a daily limit you set. **Set up cards** asks three things in a
+terminal here:
 
-```
-git clone https://github.com/zundehq/zunde.git ~/zunde && git -C ~/zunde checkout b362047
-rustup toolchain install 1.100.1 --profile minimal
-qbuddy zunde build
-```
+1. who writes the cards: Anthropic's Claude, or OpenAI's GPT
+2. the most cards may cost in a day: $1 unless you say otherwise
+3. that provider's key, typed where it is not shown, and kept in zunde's vault
 
-**Cards**, written by a model on your own key, up to a daily limit you set
+**Jobs on IBM's hardware**, on your own IBM Quantum plan. **Set up IBM's hardware** asks for:
 
-```
-qbuddy model             # Anthropic's Claude, or: qbuddy model openai --name MODEL --price IN OUT
-qbuddy key model         # its key, kept in zunde's vault
-qbuddy cards --daily-usd 1
-```
+1. your IBM Quantum key
+2. your instance's CRN, from the instance's page at [quantum.cloud.ibm.com](https://quantum.cloud.ibm.com)
+3. a ceiling of QPU time in any 28 days: 120 seconds unless you say otherwise
 
-**Jobs on IBM's hardware**, on your own IBM Quantum plan; then turn on **QBuddy: Hardware** in the settings
+Then turn jobs on under **QBuddy: Cards and hardware**. Each job is sent only after your yes.
 
-```
-qbuddy key ibm
-qbuddy hardware --instance CRN --ceiling 120
-```
+The first of the two also builds what cards and jobs run in, once, with Podman: a few minutes.
 
+The same from any terminal: `qbuddy key model` and `qbuddy key ibm`.
 [Getting started](https://github.com/zundehq/QBuddy/blob/main/docs/getting-started.md) says what each costs, and what
 QBuddy never does.

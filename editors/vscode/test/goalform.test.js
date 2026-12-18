@@ -73,8 +73,64 @@ test('with hardware on, the devices are offered with their queues and the least 
   assert.deepStrictEqual(goalform.deviceChoices(DESCRIBED, live, 'ibm_fez').map((c) => c.label), [
     'ibm_fez · 156 qubits · 3 jobs waiting', 'ibm_marrakesh · 156 qubits · 1 job waiting · least busy',
     'ibm_torino · 133 qubits · offline']);
+  // With the instance's list not known, the goal's and the code's come first, then the devices QBuddy knows.
   assert.deepStrictEqual(goalform.deviceChoices(DESCRIBED, null, 'ibm_fez').map((c) => c.label),
-    ['ibm_fez · the goal’s']);
+    ['ibm_fez · the goal’s', ...goalform.KNOWN.filter((name) => name !== 'ibm_fez')]);
+  assert.ok(goalform.KNOWN.length && goalform.KNOWN.every((name) => /^ibm_[a-z0-9_]+$/.test(name)));
+});
+
+const LISTED = { hardware: true, leastBusy: 'ibm_kingston', programs: [], devices: [
+  { name: 'ibm_fez', qubits: 156, online: false, queue_length: 29 },
+  { name: 'ibm_kingston', qubits: 156, online: true, queue_length: 1 },
+  { name: 'ibm_marrakesh', qubits: 156, online: true, queue_length: 7 }] };
+
+test('a new folder starts on a device that is online: its code\'s, else the least busy', () => {
+  const names = (device) => ({ files: [{ path: 'a.py', kind: 'script', qiskit: true, device, primitive: 'Sampler' }] });
+  // The code's device, while it is online or nothing says it is not.
+  assert.strictEqual(goalform.defaultDevice(names('ibm_marrakesh'), LISTED), 'ibm_marrakesh');
+  assert.strictEqual(goalform.defaultDevice(names('ibm_fez'), null), 'ibm_fez');
+  assert.strictEqual(goalform.defaultDevice(names('ibm_fez'), { hardware: false, devices: null, leastBusy: null }), 'ibm_fez');
+  // The code's device is offline, or not one the instance offers: the least busy one online.
+  assert.strictEqual(goalform.defaultDevice(names('ibm_fez'), LISTED), 'ibm_kingston');
+  assert.strictEqual(goalform.defaultDevice(names('ibm_brisbane'), LISTED), 'ibm_kingston');
+  // The code names none (service.least_busy()): the least busy one online; with no list, the first QBuddy knows.
+  assert.strictEqual(goalform.defaultDevice(names(null), LISTED), 'ibm_kingston');
+  assert.strictEqual(goalform.defaultDevice(names(null), null), goalform.KNOWN[0]);
+  assert.strictEqual(goalform.setupValues(names(null), null).device, goalform.KNOWN[0]);
+  // Nothing online at all: the code's device stays, and the form says it is offline.
+  const none = { hardware: true, leastBusy: null, devices: [{ name: 'ibm_fez', online: false, queue_length: 0 }] };
+  assert.strictEqual(goalform.defaultDevice(names('ibm_fez'), none), 'ibm_fez');
+  // So a new folder's form is never one the developer has to type a device into before it can be saved.
+  const html = goalform.formHtml(names(null), null, 'setup', true);
+  assert.match(html, new RegExp(`<option value="${goalform.KNOWN[0]}" selected>`));
+  assert.doesNotMatch(html, /Another device…<\/option>\s*<\/select>[^]*selected>Another device/);
+});
+
+test('a device that is offline is said, with the least busy one online to use in its place', () => {
+  assert.strictEqual(goalform.unavailable(LISTED, 'ibm_fez'), 'offline');
+  assert.strictEqual(goalform.unavailable(LISTED, 'ibm_brisbane'), 'not offered');
+  assert.strictEqual(goalform.unavailable(LISTED, 'ibm_kingston'), null);
+  assert.strictEqual(goalform.unavailable(null, 'ibm_fez'), null);
+  assert.strictEqual(goalform.unavailable({ hardware: false, devices: null }, 'ibm_fez'), null);
+  const said = goalform.unavailableHtml(LISTED, 'ibm_fez');
+  assert.match(said, /ibm_fez is offline now: IBM runs no job on it until it is back\./);
+  assert.match(said, /<button type="button" class="qb-pill" data-use="ibm_kingston">Use ibm_kingston, the least busy online<\/button>/);
+  assert.match(goalform.unavailableHtml(LISTED, 'ibm_brisbane'), /ibm_brisbane is not a device your IBM instance offers\./);
+  assert.strictEqual(goalform.unavailableHtml(LISTED, 'ibm_kingston'), '');
+  assert.strictEqual(goalform.unavailableHtml(null, 'ibm_fez'), '');
+  // The form with the goal on the offline device says so where the device is chosen.
+  const html = goalform.formHtml(DESCRIBED, LISTED, 'goal', true);
+  assert.match(html, /<div class="qb-offline" data-offline><span class="qb-warn">ibm_fez is offline now/);
+  assert.match(goalform.formHtml(DESCRIBED, null, 'goal', true), /<div class="qb-offline" data-offline hidden><\/div>/);
+});
+
+test('the form can open with another device than the file\'s, for the developer to save or not', () => {
+  const html = goalform.formHtml(DESCRIBED, LISTED, 'goal', true, { device: 'ibm_kingston' });
+  assert.match(html, /<option value="ibm_kingston" selected>/);
+  assert.doesNotMatch(html, /<option value="ibm_fez" selected>/);
+  assert.match(html, /<div class="qb-offline" data-offline hidden><\/div>/);
+  // Not a device as IBM names one: the file's stays.
+  assert.match(goalform.formHtml(DESCRIBED, LISTED, 'goal', true, { device: '"><script>' }), /<option value="ibm_fez" selected>/);
 });
 
 const RANKED = { state: 'ranked', best: 'ibm_marrakesh', close: ['ibm_kingston'], goal_device: 'ibm_fez',

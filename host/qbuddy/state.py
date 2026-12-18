@@ -28,7 +28,18 @@ def folder():
 
 
 def private_folder(path):
-    """Makes the folder if it is not there, and sees that this account alone can enter it."""
+    """Makes the folder if it is not there, and sees that this account alone can enter it. A folder above it that is
+    not there either is made the same way, this account's alone: os.makedirs would make it as the umask says, open to
+    the account's group on many machines, and QBuddy runs no program from under a folder others could change."""
+    missing, above = [], os.path.abspath(path)
+    while not os.path.lexists(above):
+        missing.append(above)
+        above = os.path.dirname(above)
+    for folder in reversed(missing[1:]):
+        try:
+            os.mkdir(folder, 0o700)
+        except FileExistsError:
+            pass   # made meanwhile by another qbuddy
     os.makedirs(path, mode=0o700, exist_ok=True)
     details = os.lstat(path)
     if not stat.S_ISDIR(details.st_mode) or details.st_uid != os.getuid():

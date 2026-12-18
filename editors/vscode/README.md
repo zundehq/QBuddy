@@ -1,8 +1,8 @@
 # QBuddy for VS Code
 
-**A quantum companion that watches your Qiskit code, reads the exact program on every save, and proposes
-evidence-backed changes with their cost and risk.** It never writes the experiment, and no change or hardware job
-happens without your yes.
+**A code evaluator for quantum programs that watches your Qiskit code, reads the exact program on every save, and
+proposes evidence-backed changes with their cost and risk.** It never writes the experiment, and no change or
+hardware job happens without your yes.
 
 [![Licence: Apache 2.0](https://img.shields.io/badge/licence-Apache%202.0-2f81f7)](../../LICENSE)
 [![Qiskit 2.6](https://img.shields.io/badge/Qiskit-2.6-6929c4)](https://www.ibm.com/quantum/qiskit)
@@ -54,11 +54,13 @@ can be undone from the notice that says it was written, or with **QBuddy: Undo a
 | | Needs | Costs |
 |---|---|---|
 | 🔬 **Readings** | Nothing more | Nothing |
-| 🃏 **Cards** | zunde, a model's key (`qbuddy key model`) and a daily limit (**QBuddy: Set the daily limit on cards**) | What your model provider bills your key, capped by the limit |
-| ⚛️ **Jobs** | zunde, IBM's key (`qbuddy key ibm`), your instance and a ceiling (`qbuddy hardware`), and **QBuddy: Hardware** on | QPU time from your own IBM plan, after your yes for each job |
+| 🃏 **Cards** | **QBuddy: Set up cards**: who writes them (Anthropic or OpenAI), that provider's key, and a daily limit | What your model provider bills your key, capped by the limit |
+| ⚛️ **Jobs** | **QBuddy: Set up IBM's hardware**: IBM's key, your instance's CRN and a ceiling of QPU time; then jobs turned on | QPU time from your own IBM plan, after your yes for each job |
 
-QBuddy itself charges nothing. Keys are typed in a terminal, never in VS Code: its terminals find the extension's own
-`qbuddy`. Until what a part needs is there, QBuddy
+QBuddy itself charges nothing, and there is nothing more to install: zunde, which every card, edit and job goes
+through, comes inside the extension. Each **Set up** opens a terminal where QBuddy asks for one thing at a time; a key
+is typed there, where it is not shown, never in VS Code. **Cards & hardware**, in QBuddy's panel, shows what is set
+and changes who writes the cards with one click. Until what a part needs is there, QBuddy
 reads your programs all the same and says what is missing. [Getting started](../../docs/getting-started.md) says how
 to set up each.
 
@@ -84,3 +86,10 @@ and is off in VS Code's Restricted Mode.
 QBuddy sends anonymous telemetry, on by default: counts, timings, versions and kinds, never code, file names, card
 text, IBM ids or keys. It is off whenever VS Code's own telemetry is off, or with **QBuddy: Telemetry** unticked.
 [TELEMETRY.md](../../TELEMETRY.md) lists every event and field sent.
+
+## 💬 Tell us how it went
+
+What worked, what got in the way, what QBuddy missed or got wrong: [open an issue on
+GitHub](https://github.com/zundehq/QBuddy/issues/new). And if QBuddy helped, a review tells the next developer what
+to expect. QBuddy asks for one itself, once: on the third day it marks findings in your own code, never for the
+tour. **Not now** asks once more, two weeks later; **Don't ask again** ends it. Nothing of it is sent anywhere.

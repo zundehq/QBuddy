@@ -141,15 +141,12 @@ run = ["bell.py", "notebooks/vqe.ipynb"]
 qbuddy doctor                     # what this machine lacks, and the command for it
 qbuddy watch PROJECT              # readings as JSON lines, until Ctrl-C
 
-# Cards: zunde at b362047 in ../zunde, the Rust toolchain and Node.js
-qbuddy zunde build                # zunde's gateway, once
-qbuddy model                      # who writes cards: Anthropic, or OpenAI
-qbuddy key model                  # the provider's key, kept in zunde's vault
+# Cards: zunde comes inside both extensions, so there is nothing more to install
+qbuddy key model                  # asks who writes cards, for a daily limit, and for the key
 qbuddy watch PROJECT --cards 3    # at most 3 cards; answer `yes CARD`
 
 # Jobs on IBM's hardware
-qbuddy key ibm                    # your IBM Cloud API key
-qbuddy hardware --instance CRN --ceiling 120  # at most 120 s of QPU time in 28 days
+qbuddy key ibm                    # asks for your IBM Cloud API key, your instance's CRN, and a ceiling
 qbuddy watch PROJECT --hardware   # then `run bell.py`, and `yes JOB`
 qbuddy jobs PROJECT               # the jobs, and what IBM said of each
 ```

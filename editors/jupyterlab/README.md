@@ -1,8 +1,8 @@
 # QBuddy for JupyterLab
 
-**A quantum companion that watches your Qiskit code, reads the exact program on every save, and proposes
-evidence-backed changes with their cost and risk.** It never writes the experiment, and no change or hardware job
-happens without your yes.
+**A code evaluator for quantum programs that watches your Qiskit code, reads the exact program on every save, and
+proposes evidence-backed changes with their cost and risk.** It never writes the experiment, and no change or
+hardware job happens without your yes.
 
 [![PyPI: qbuddy-jupyterlab](https://img.shields.io/pypi/v/qbuddy-jupyterlab?label=PyPI&color=f37626)](https://pypi.org/project/qbuddy-jupyterlab/)
 ![JupyterLab 4.5+](https://img.shields.io/badge/JupyterLab-4.5%2B-f37626)
@@ -57,10 +57,12 @@ notebook as it is saved, its outputs kept. An edit can be undone from the notice
 | | Needs | Costs |
 |---|---|---|
 | 🔬 **Readings** | Nothing more | Nothing |
-| 🃏 **Cards** | zunde, a model's key (`qbuddy key model`) and a daily limit (**QBuddy: Set the daily limit for cards…**) | What your model provider bills your key, capped by the limit |
-| ⚛️ **Jobs** | zunde, IBM's key (`qbuddy key ibm`), your instance and a ceiling (`qbuddy hardware`), and the **Hardware** setting on | QPU time from your own IBM plan, after your yes for each job |
+| 🃏 **Cards** | **Set up cards**, in Get started or the command palette: who writes them (Anthropic or OpenAI), that provider's key, and a daily limit | What your model provider bills your key, capped by the limit |
+| ⚛️ **Jobs** | **Set up IBM's hardware**: IBM's key, your instance's CRN and a ceiling of QPU time; then the **Hardware** setting on | QPU time from your own IBM plan, after your yes for each job |
 
-QBuddy itself charges nothing. Keys are typed in a terminal, never in JupyterLab. Until what a part needs is there,
+QBuddy itself charges nothing, and there is nothing more to install: zunde, which every card, edit and job goes
+through, comes inside the package. Each **Set up** opens a terminal where QBuddy asks for one thing at a time; a key is
+typed there, where it is not shown, never in a page. Until what a part needs is there,
 QBuddy reads your programs all the same and says what is missing. [Getting started](../../docs/getting-started.md)
 says how to set up each.
 
@@ -94,3 +96,10 @@ says how to set up each.
 QBuddy sends anonymous telemetry, on by default: counts, timings, versions and kinds, never code, file names, card
 text, IBM ids or keys. It is off with QBuddy's **Telemetry** setting unticked, and after `qbuddy telemetry off`.
 [TELEMETRY.md](../../TELEMETRY.md) lists every event and field sent.
+
+## 💬 Tell us how it went
+
+What worked, what got in the way, what QBuddy missed or got wrong: [open an issue on
+GitHub](https://github.com/zundehq/QBuddy/issues/new). QBuddy asks once itself, in a notice: on the third day it marks
+findings in your own code, never for the tour. **Not now** asks once more, two weeks later; **Don't ask again** ends
+it. Your browser keeps when it asked, and nothing of it is sent anywhere.
